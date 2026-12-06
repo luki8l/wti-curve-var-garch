@@ -796,7 +796,7 @@ def numbers(R: dict) -> None:
         "Dsr": pct(mt["dsr_validation"]["dsr"], 0),
         "TargetVol": pct(cfg["sizing"]["target_vol"], 0),
         "MaxLev": f"{cfg['sizing']['max_leverage']:.0f}",
-        "FreezeCommit": "9fb1e8d",
+        "FreezeCommit": "b8eb287",
         "HolmMain": pval(mt["holm_oos"][MAIN]),
         "PsrMainP": pval(mt["pvalues_oos"][MAIN]),
         "BootLo": num(boot_oos["sharpe_ci90"][0]),

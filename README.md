@@ -21,7 +21,7 @@ motivate the volatility model.
 | Volatility          |      36% |         40% |
 | Maximum drawdown    |     −54% |        −94% |
 
-The configuration was chosen on 1985–2009 and frozen in commit `9fb1e8d` before the
+The configuration was chosen on 1985–2009 and frozen in commit `b8eb287` before the
 out-of-sample results were inspected. The result is positive in every subperiod and
 robustness variant but not statistically conclusive (90% bootstrap interval of the
 Sharpe ratio 0.02 to 0.86). See the report for the full discussion.
