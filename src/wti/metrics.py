@@ -60,10 +60,11 @@ def deflated_sharpe(excess: pd.Series, trial_sharpes: np.ndarray) -> dict:
     }
 
 
-def bootstrap_sharpe(excess: pd.Series, bench: pd.Series, block: int = 21, reps: int = 2000, seed: int = 11) -> dict:
+def bootstrap_sharpe(excess: pd.Series, bench: pd.Series, block: int = 21, reps: int = 20000, seed: int = 11) -> dict:
     """Stationary-bootstrap distribution of the Sharpe ratio and of its difference to a benchmark.
 
-    Resampling blocks of days (mean length `block`) keeps volatility clustering intact.
+    Resampling blocks of days (mean length `block`) keeps volatility clustering intact. 20,000 draws keep
+    the Monte Carlo error of the 5% quantile well below the 0.01 shown in the report.
     """
     from arch.bootstrap import StationaryBootstrap
 

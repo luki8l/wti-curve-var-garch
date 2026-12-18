@@ -73,10 +73,12 @@ plt.rcParams.update(
 
 # ----------------------------------------------------------------------------- formatting
 def num(x: float, digits: int = 2) -> str:
+    x = 0.0 if round(x, digits) == 0 else x  # no "-0.00"
     return f"{x:.{digits}f}".replace("-", "\\textminus ")
 
 
 def pct(x: float, digits: int = 1) -> str:
+    x = 0.0 if round(100 * x, digits) == 0 else x
     return f"{100 * x:.{digits}f}\\%".replace("-", "\\textminus ")
 
 
@@ -219,7 +221,7 @@ def table_var(R: dict) -> None:
     ]
     body = tabular(
         "@{}lrr@{}",
-        [f"VAR({R['cfg']['var']['lags']}) evidence", "1987--2009", "2010--2024"],
+        [f"VAR({R['cfg']['var']['lags']}) evidence", "Design sample", "2010--2024"],
         rows,
         midrules=(8,),
     )
@@ -1131,6 +1133,16 @@ def numbers(R: dict) -> None:
         per_year = len(x) / ((x.index[-1] - x.index[0]).days / 365.25)
         n[f"ObsPerYear{tag}"] = f"{per_year:.0f}"
         n[f"AnnBias{tag}"] = pct(np.sqrt(252 / per_year) - 1, 1 if tag == "Oos" else 0)
+        n[f"AnnBiasMean{tag}"] = pct(252 / per_year - 1, 0)
+    # why the second contract: the C1/C2 spread is far more volatile in the five days before expiry (design sample)
+    curve = inp["curve"].loc[: cfg["sample"]["in_sample_end"]]
+    first_after = curve.index.get_indexer(pd.DatetimeIndex(inp["rolls"]).intersection(curve.index))
+    near = np.zeros(len(curve), dtype=bool)
+    for i in first_after[first_after > 0]:
+        near[max(0, i - 5) : i] = True
+    spread = np.log(curve["c1"] / curve["c2"]).diff()
+    spread.iloc[first_after] = np.nan  # label switch on the first day after an expiry
+    n["ExpiryVolRatio"] = num(spread[near].std() / spread[~near].std(), 1)
     # econometric diagnostics quoted in Section 3 and Appendix D
     facts_is = R["facts"].iloc[:, 0]
     n["AcfOneR"] = num(facts_is["acf1_r"], 3)
@@ -1138,7 +1150,7 @@ def numbers(R: dict) -> None:
     n["VarMaxRoot"] = num(1 / V["diagnostics"]["min_root_modulus"])
     n["PortmMaxP"] = pval(V["order_fits"]["portmanteau_pvalue"].max())
     n["LbSlopeThree"] = pval(V["order_fits"].at[3, "lb12_p_slope"])
-    n["ArchLmMaxP"] = pval(max(V["diagnostics"][f"archlm4_p_{c}"] for c in ("slope", "r")))
+    n["ArchLmMaxP"] = pval(max(V["diagnostics"][f"archlm4_p_{c}"] for c in ("inv", "slope", "r")))
     n["IrfEightSigWeeks"] = str(V["irf8_slope_inv_sig_weeks"])
     for p, tag in (("validation", "Val"), ("oos", "Oos")):
         s = S[p]

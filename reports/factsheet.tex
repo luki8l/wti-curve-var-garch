@@ -12,7 +12,7 @@
 \setlist{nosep,leftmargin=0.8em,label=\textcolor{accent}{\textbullet}}
 \newcommand{\head}[1]{\par\vspace{5pt}{\bfseries\color{accent}#1}\par\vspace{1.5pt}{\color{rulegrey}\hrule}\vspace{2.5pt}}
 \newcommand{\x}{\ensuremath{\times}}
-\newcommand{\note}[1]{\par\vspace{1.5pt}{\footnotesize\color{muted}#1}\par}
+\newcommand{\note}[1]{\par\vspace{1.5pt}{\footnotesize\color{muted}#1\par}}
 % KPI tile: label, value, comparison line
 \newlength{\kpiw}% set after \begin{document}, when geometry has fixed \linewidth
 \newcommand{\kpi}[3]{{\setlength{\fboxsep}{0pt}\colorbox{tile}{\parbox[c][13mm][c]{\kpiw}{\centering
@@ -32,7 +32,7 @@
 \hspace*{2.5mm}{\color{white}\bfseries\LARGE WTI Curve Carry, volatility-targeted}\hfill
 {\color{white}\bfseries\normalsize Factsheet \textbullet{} \NFsAsOf}\hspace*{2.5mm}\\[2.2mm]
 \hspace*{2.5mm}{\color{white}\small \ProjectTitle: \ProjectSubtitle{} \textbullet{} \TeamName}\hfill
-{\color{white}\small USD \textbullet{} net of costs \textbullet{} all figures out-of-sample, \NFsOosStart--\NFsOosEnd}\hspace*{2.5mm}%
+{\color{white}\small USD \textbullet{} net of costs \textbullet{} all figures out of sample, \NFsOosStart--\NFsOosEnd}\hspace*{2.5mm}%
 \vspace{2.2mm}}}}
 
 \vspace{2mm}
@@ -105,8 +105,8 @@ Gain over benchmark, 90\% int. & \NBootDiff{} [\NBootDiffLo, \NBootDiffHi] \\
 
 \head{Risks and caveats}
 \begin{itemize}
-\item Not statistically conclusive: the gain over the benchmark is not significant, and most of the outperformance came in a few contango crashes.
-\item Loses when prices rally in contango (2009, 2016, early 2019); weekly rebalancing leaves gap risk; up to \NMaxLev\x{} leverage.
+\item Not statistically conclusive: the gain over the benchmark is not significant, and most of the outperformance came in two contango crashes.
+\item Loses when prices rally in contango (2016, early 2019); weekly rebalancing leaves gap risk; up to \NMaxLev\x{} leverage.
 \item Liquid: 100m USD at 2\x{} is about 0.3\% of daily WTI volume; turnover \NOosTurnMain\x{} p.a., cost drag \NOosCostMain{} p.a.
 \end{itemize}
 \end{minipage}\hfill
