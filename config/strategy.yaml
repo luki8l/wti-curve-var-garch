@@ -1,15 +1,16 @@
-# All choices are fixed on the in-sample period (1986-2009) and frozen before the
-# out-of-sample evaluation. Comments state how each value was chosen.
+# All choices use data from the design sample (1985-2009) only; parameters are unchanged
+# since commit b8eb287. Comments state how each value was chosen.
 
 sample:
   in_sample_end: "2009-12-31"   # design period: specification search and validation
-  oos_start: "2010-01-01"       # evaluated once with the frozen configuration
+  oos_start: "2010-01-01"       # out-of-sample period, run with the frozen configuration
   end: "2024-04-05"             # last NYMEX settlement published by EIA
 
 futures:
-  hold: 2                       # 2nd nearby: avoids expiry-month squeezes (April 2020)
-  slope_near: 2                 # roll yield from contracts 2 and 4 (front contract
-  slope_far: 4                  # is distorted around expiry and was negative in 2020)
+  hold: 2                       # 2nd nearby, never the delivery month: daily changes of ln(C1/C2) are
+                                # 1.8x as volatile in the 5 days before expiry (1985-2009: 1.08% vs 0.61%)
+  slope_near: 2                 # roll yield from contracts 2 and 4 (the front contract is
+  slope_far: 4                  # distorted around expiry, see hold)
 
 inventory:
   seasonal_years: 5             # seasonal mean of weekly changes over the 5 prior years
@@ -22,15 +23,16 @@ garch:
 
 var:
   variables: ["inv", "slope", "r"]   # Cholesky order: published stocks -> curve -> return
-  lags: 4                       # smallest order with white residuals in every equation (1987-2009);
-                                # BIC picks 1 but leaves the monthly roll cycle in the slope residuals
+  lags: 4                       # smallest order at which no equation's Ljung-Box(12) test rejects
+                                # (1987-2009); BIC picks 1 but leaves autocorrelation in the slope residuals
   start: "1996-01-05"           # first forecast after ~8 years of weekly data
   window: null                  # expanding
   bootstrap: block              # IRF bands: residual-based moving-block bootstrap (Brueggemann et al. 2016);
-  block_length: 13              # the wild bootstrap understates impact uncertainty. 13 weeks ~ T^(1/3)
+  block_length: 13              # the wild bootstrap understates impact uncertainty. One quarter of weekly data
+                                # (T^(1/3) = 10.5); 6- or 26-week blocks give nearly identical bands
 
 sizing:
-  target_vol: 0.35              # benchmark realised volatility 1985-2009 (36.5%), rounded down
+  target_vol: 0.35              # benchmark realised volatility 1985-2009 (36.5% at 252 days a year), rounded down
   max_leverage: 2.0             # notional cap, multiple of capital
 
 execution:
@@ -44,7 +46,7 @@ periods:
 
 selection:
   # Candidates: {always long, VAR-forecast sign, curve-slope sign} x {1x, volatility target}.
-  # Decided on the 1996-2009 validation period, before the first out-of-sample run.
+  # Decided on the 1996-2009 validation period (Sharpe ratios annualised with 252 days).
   # The two carry variants led (Sharpe 0.74 at 1x, 0.70 vol-targeted, positive in both
   # halves); the gap is far below one standard error (0.29). The vol-targeted version is
   # chosen because it fixes the ex-ante risk budget on which the VaR/ES limits operate.

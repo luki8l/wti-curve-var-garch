@@ -1,0 +1,12 @@
+# Exact versions that produced the committed tables, figures and numbers.tex (Python 3.13).
+numpy==2.5.3
+pandas==3.0.5
+scipy==1.18.1
+statsmodels==0.15.0
+arch==9.0.0
+matplotlib==3.11.2
+pyyaml==6.0.3
+xlrd==2.0.2
+patsy==1.0.3
+pytest==9.1.1
+ruff==0.17.8

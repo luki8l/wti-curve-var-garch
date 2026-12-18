@@ -3,7 +3,8 @@
     python -m wti.report      # reads output/results.pkl written by wti.analysis
 
 Every number quoted in the report text is defined in reports/tables/numbers.tex,
-so the prose cannot drift from the code output.
+and every further number on the factsheet in reports/tables/fs_numbers.tex, so the
+prose cannot drift from the code output.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import pandas as pd  # noqa: E402
 
 from wti import metrics  # noqa: E402
 from wti.analysis import STRESS_WINDOWS, period  # noqa: E402
+from wti.backtest import Costs  # noqa: E402
 from wti.paths import FIGURES, OUTPUT, TABLES, ensure_dirs  # noqa: E402
 from wti.strategies import MAIN, NAMES  # noqa: E402
 
@@ -29,7 +31,7 @@ from wti.strategies import MAIN, NAMES  # noqa: E402
 BLUE, ORANGE, AQUA, YELLOW = "#2a78d6", "#eb6834", "#1baf7a", "#eda100"
 GREY, INK, INK2, GRID, SHADE = "#8a8984", "#0b0b0b", "#52514e", "#e4e3df", "#f1f0ec"
 COLORS = {"benchmark": GREY, "long_vol": AQUA, "var_vol": ORANGE, MAIN: BLUE, "carry": YELLOW, "var": ORANGE}
-FULL = 6.69  # text width in inches (A4, 2 cm margins)
+FULL = 6.77  # text width in inches (A4, 1.9 cm margins = 17.2 cm)
 
 plt.rcParams.update(
     {
@@ -58,6 +60,10 @@ plt.rcParams.update(
         "lines.linewidth": 1.1,
         "legend.frameon": False,
         "legend.fontsize": 6.5,
+        "mathtext.fontset": "custom",
+        "mathtext.rm": "Inter",
+        "mathtext.it": "Inter:italic",
+        "mathtext.bf": "Inter:semibold",
         "pdf.fonttype": 42,
         "savefig.bbox": "tight",
         "savefig.pad_inches": 0.02,
@@ -144,18 +150,23 @@ def table_facts(R: dict) -> None:
     write("tab_facts.tex", body.replace("{@{}llllll@{}}", "{@{}llrrl@{}}"))
 
 
+def tname(name: str) -> str:
+    """Model names with an italic t, as in the text (EGARCH-$t$)."""
+    return name.replace("skewt", "skew-$t$").replace("-t", "-$t$")
+
+
 def table_vol(R: dict) -> None:
     specs, ev = R["vol"]["specs"], R["vol"]["eval"]
     rows_a = []
     for name, row in specs.iterrows():
         gamma = "" if np.isnan(row["gamma"]) else f"{num(row['gamma'], 3)} ({num(row['gamma_t'], 1)})"
         nu = "" if np.isnan(row["nu"]) else num(row["nu"], 1)
-        rows_a.append([name, f"{row['bic']:,.0f}".replace(",", "\\,"), num(row["persistence"], 3), gamma, nu])
+        rows_a.append([tname(name), f"{row['bic']:,.0f}".replace(",", "{,}"), num(row["persistence"], 3), gamma, nu])
     body_a = tabular("@{}lrrrr@{}", ["Model", "BIC", "Persistence", "$\\gamma$ ($t$)", "$\\nu$"], rows_a)
     main = R["cfg"]["garch"]["spec"]
     rows_b = []
     for name in ev["oos"].index:
-        cells = [name]
+        cells = [tname(name)]
         for p in ("validation", "oos"):
             e = ev[p].loc[name]
             cells.append(num(e["qlike"], 3))
@@ -165,6 +176,10 @@ def table_vol(R: dict) -> None:
         "@{}lrrrr@{}",
         ["1-day forecast", "QLIKE", "DM $t$ [$p$]", "QLIKE", "DM $t$ [$p$]"],
         rows_b,
+    ).replace(
+        "\\toprule\n",
+        "\\toprule\n & \\multicolumn{2}{c}{Validation 1996--2009} & \\multicolumn{2}{c}{2010--2024} \\\\\n"
+        "\\cmidrule(lr){2-3}\\cmidrule(l){4-5}\n",
     )
     write("tab_vol_specs.tex", body_a)
     write("tab_vol_eval.tex", body_b)
@@ -194,7 +209,7 @@ def table_var(R: dict) -> None:
             f"{num(reg.at['difference', 'ann'], 1)} ({num(reg.at['difference', 't'], 1)})",
             "",
         ],
-        ["Out-of-sample $R^2$ vs prevailing mean", pct(fe.at["validation", "oos_r2"]), pct(fe.at["oos", "oos_r2"])],
+        ["Out-of-sample $R^2$ vs historical mean", pct(fe.at["validation", "oos_r2"]), pct(fe.at["oos", "oos_r2"])],
         ["Clark--West $p$ (one-sided)", pval(fe.at["validation", "cw_pvalue"]), pval(fe.at["oos", "cw_pvalue"])],
         [
             "Directional hit rate; Pesaran--Timmermann $p$",
@@ -204,18 +219,23 @@ def table_var(R: dict) -> None:
     ]
     body = tabular(
         "@{}lrr@{}",
-        [f"VAR({R['cfg']['var']['lags']}) evidence", "In-sample", "Out-of-sample"],
+        [f"VAR({R['cfg']['var']['lags']}) evidence", "1987--2009", "2010--2024"],
         rows,
         midrules=(8,),
     )
     write("tab_var.tex", body)
 
 
+DESIGN_GROUPS = ("Signal", "Rebalancing", "Target volatility", "Leverage cap", "Volatility model")
+
 PERF_COLS = [
     ("sharpe", "Sharpe", lambda x: num(x)),
+    ("ann_return", "Mean", lambda x: pct(x)),
     ("ann_vol", "Vol", lambda x: pct(x, 0)),
     ("cagr", "CAGR", lambda x: pct(x)),
     ("max_dd", "MaxDD", lambda x: pct(x, 0)),
+    ("skew", "Skew", lambda x: num(x)),
+    ("hit_rate_w", "Hit", lambda x: pct(x, 0)),
     ("alpha_ann", "$\\alpha$ p.a.", lambda x: "" if np.isnan(x) else pct(x)),
     ("alpha_t", "$t(\\alpha)$", lambda x: "" if np.isnan(x) else num(x, 1)),
     ("beta", "$\\beta$", lambda x: "" if np.isnan(x) else num(x)),
@@ -227,13 +247,14 @@ def table_performance(R: dict) -> None:
     rows, rules = [], []
     for p, label in (("validation", "Validation 1996--2009"), ("oos", "Out-of-sample 2010--2024")):
         rules.append(len(rows))
-        rows.append([f"\\multicolumn{{9}}{{@{{}}l}}{{\\textit{{{label}}}}}"])
+        rows.append([f"\\multicolumn{{{len(PERF_COLS) + 1}}}{{@{{}}l}}{{\\textit{{{label}}}}}"])
         s = R["summary"][p]
         for name in NAMES:
             cells = [NAMES[name] if name != MAIN else f"\\textbf{{{NAMES[name]}}}"]
             cells += [fmt(s.at[name, key]) for key, _, fmt in PERF_COLS]
             rows.append(cells)
-    body = tabular("@{}lrrrrrrrr@{}", ["Strategy"] + [h for _, h, _ in PERF_COLS], rows, midrules=(rules[1],))
+    spec = "@{}l" + "r" * len(PERF_COLS) + "@{}"
+    body = tabular(spec, ["Strategy"] + [h for _, h, _ in PERF_COLS], rows, midrules=(rules[1],))
     write("tab_performance.tex", body)
 
 
@@ -247,7 +268,7 @@ def table_risk(R: dict) -> None:
                 [
                     NAMES[name].split(" (")[0],
                     f"{alpha:.0%}".replace("%", "\\%"),
-                    f"{int(r['hits'])} / {int(r['n'])}",
+                    f"{int(r['hits'])} / {int(r['n']):,}".replace(",", "{,}"),
                     pct(r["hit_rate"], 2),
                     pval(r["kupiec_pvalue"]),
                     pval(r["christoffersen_pvalue"]),
@@ -291,7 +312,15 @@ def table_robustness(R: dict) -> None:
         if r["group"] != last and i > 0:
             rules.append(len(rows))
         last = r["group"]
-        variant = r["variant"].replace("%", "\\%").replace("|slope| <", "$|s| <$")
+        variant = (
+            r["variant"]
+            .replace("%", "\\%")
+            .replace("|slope| <", "$|s| <$")
+            .replace("EGARCH-t", "EGARCH-$t$")
+            .replace("Without inv", "Without inventory")
+            .replace("1x", "1$\\times$")
+            .replace("3x", "3$\\times$")
+        )
         rows.append(
             [
                 r["group"] if (i == 0 or rb.at[i - 1, "group"] != r["group"]) else "",
@@ -311,6 +340,20 @@ def table_robustness(R: dict) -> None:
             midrules=tuple(rules),
         ),
     )
+
+
+def table_checks(R: dict) -> None:
+    wd, be, pl = R["checks"]["weekdays"], R["checks"]["breakeven"], R["checks"]["placebo"]
+    others = wd.drop("Fri")["sharpe_oos"]
+    rows = [
+        [
+            f"Sharpe, rebalancing Mon--Thu (Fri: {num(wd.at['Fri', 'sharpe_oos'])})",
+            f"{num(min(others))}--{num(max(others))}",
+        ],
+        ["Slippage at which the Sharpe ratio is 0", f"{be['ticks_zero']:.0f} ticks/side"],
+        [f"Placebo signals with Sharpe $\\geq$ {num(pl['actual'])}", pct(pl["p_value"], 0)],
+    ]
+    write("tab_checks.tex", tabular("@{}lr@{}", ["Out-of-sample check", "Result"], rows))
 
 
 def table_params(R: dict) -> None:
@@ -335,7 +378,7 @@ def table_params(R: dict) -> None:
         ],
         [
             "Volatility model",
-            f"{c['garch']['spec']}, expanding window, refit every {c['garch']['refit_every']} trading days",
+            f"{tname(c['garch']['spec'])}, expanding window, refit every {c['garch']['refit_every']} trading days",
         ],
         ["VAR", f"VAR({c['var']['lags']}) in (inventory, slope, return), expanding window, refit weekly"],
         [
@@ -362,37 +405,132 @@ def table_data(R: dict) -> None:
     )
 
 
-def table_factsheet(R: dict) -> None:
-    s = R["summary"]["oos"]
+# ----------------------------------------------------------------------------- factsheet
+FS_RIGHT = 4.65  # width of the factsheet's right column in inches (0.635 x 186 mm, see factsheet.tex)
+# trailing windows of the performance table: macro suffix, months back (0 = year to date), annualised
+FS_WINDOWS = [
+    ("OneM", 1, False),
+    ("ThreeM", 3, False),
+    ("Ytd", 0, False),
+    ("OneY", 12, False),
+    ("ThreeY", 36, True),
+    ("FiveY", 60, True),
+    ("TenY", 120, True),
+]
+FS_LABEL = {MAIN: "Strategy (carry signal, vol-targeted)", "benchmark": "Benchmark (long WTI, 1\u00d7)"}
+FS_STRESS = {"Opec": "OPEC price war", "Covid": "COVID, negative front month", "Russia": "Russia-Ukraine spike"}
+
+
+def day(d: pd.Timestamp, month: str = "%b") -> str:
+    return f"{d.day} {d.strftime(month)} {d.year}"
+
+
+def fs_index(R: dict, name: str) -> pd.Series:
+    """Out-of-sample total-return index of a backtest: 100 at the close before the first out-of-sample day."""
+    bt = R["backtests"][name]
+    x = period(bt, R["cfg"]["periods"]["oos"])["total"]
+    base = bt.index[bt.index < x.index[0]][-1]
+    return pd.concat([pd.Series([100.0], index=[base]), 100.0 * metrics.wealth(x)])
+
+
+def trailing(index: pd.Series, start: pd.Timestamp, annualise: bool) -> float:
+    """Return from the close on or before `start` to the last close, annualised over calendar days if asked."""
+    before = index.loc[:start]
+    growth = index.iloc[-1] / before.iloc[-1]
+    if not annualise:
+        return float(growth - 1.0)
+    return float(growth ** (365.25 / (index.index[-1] - before.index[-1]).days) - 1.0)
+
+
+def factsheet_numbers(R: dict) -> None:
+    """Every number on the factsheet that the report does not already define, as \\NFs... macros."""
+    s, cfg, inp = R["summary"]["oos"], R["cfg"], R["inputs"]
     m, b = s.loc[MAIN], s.loc["benchmark"]
-    rows = [
-        ["CAGR (total return)", pct(m["cagr"]), pct(b["cagr"])],
-        ["Volatility p.a.", pct(m["ann_vol"]), pct(b["ann_vol"])],
-        ["Sharpe ratio", num(m["sharpe"]), num(b["sharpe"])],
-        ["Maximum drawdown", pct(m["max_dd"]), pct(b["max_dd"])],
-        ["Calmar ratio", num(m["calmar"]), num(b["calmar"]) if b["cagr"] > 0 else "neg."],
-        [
-            "Skewness / excess kurtosis (daily)",
-            f"{num(m['skew'])} / {num(m['kurt'], 1)}",
-            f"{num(b['skew'])} / {num(b['kurt'], 1)}",
-        ],
-        ["Weekly hit rate", pct(m["hit_rate_w"]), pct(b["hit_rate_w"])],
-        [
-            "Avg. weekly win / loss",
-            f"{pct(m['avg_win_w'])} / {pct(m['avg_loss_w'])}",
-            f"{pct(b['avg_win_w'])} / {pct(b['avg_loss_w'])}",
-        ],
-        ["Beta / alpha p.a. vs benchmark", f"{num(m['beta'])} / {pct(m['alpha_ann'])}", "1.00 / --"],
-        [
-            "1-day VaR / ES 99\\% (historical)",
-            f"{pct(m['var99'])} / {pct(m['es99'])}",
-            f"{pct(b['var99'])} / {pct(b['es99'])}",
-        ],
-        ["Time long / net exposure", f"{pct(m['time_long'], 0)} / {num(m['net_exposure'])}", "100\\% / 1.00"],
-        ["Turnover p.a. (incl. rolls)", f"{m['turnover']:.0f}$\\times$", f"{b['turnover']:.0f}$\\times$"],
-        ["Trading-cost drag p.a.", pct(m["cost_drag"], 2), pct(b["cost_drag"], 2)],
-    ]
-    write("fs_metrics.tex", tabular("@{}lrr@{}", ["Out-of-sample 01/2010--04/2024", "Strategy", "Benchmark"], rows))
+    idx = {name: fs_index(R, name) for name in ("benchmark", MAIN)}
+    end = idx[MAIN].index[-1]
+    oos0 = pd.Timestamp(cfg["periods"]["oos"][0])
+    curve, slope = inp["curve"].loc[:end], inp["slope_daily"].loc[:end]
+    pos = R["backtests"][MAIN]["pos"].loc[:end]
+    year_ago = end - pd.DateOffset(weeks=52)
+    ex = cfg["execution"]
+    costs = Costs(slippage_ticks=ex["slippage_ticks"], commission=ex["commission_per_bbl"])
+    slip_share = costs.slippage_ticks * costs.tick / (costs.slippage_ticks * costs.tick + costs.commission)
+
+    def since(x: pd.Series) -> pd.Timestamp:
+        """First day of the current run of equal signs."""
+        sign = np.sign(x)
+        return sign.index[sign != sign.shift()][-1]
+
+    def pair(key: str, fmt) -> tuple[str, str]:
+        return fmt(m[key]), fmt(b[key])
+
+    n = {
+        "FsAsOf": day(end, "%B"),
+        "FsAsOfShort": day(end),
+        "FsBaseDate": day(idx[MAIN].index[0]),
+        "FsOosStart": oos0.strftime("%m/%Y"),
+        "FsOosEnd": end.strftime("%m/%Y"),
+        "FsDesign": f"{inp['daily'].index[0].year}--{pd.Timestamp(cfg['sample']['in_sample_end']).year}",
+        "FsValid": "--".join(str(pd.Timestamp(x).year) for x in cfg["periods"]["validation"]),
+        "FsCandidates": str(len(NAMES)),
+        "FsTicks": f"{ex['slippage_ticks']:.0f} tick" + ("" if ex["slippage_ticks"] == 1 else "s"),
+        "FsFee": f"{ex['commission_per_bbl']:.4f}",
+        "FsIndexMain": f"{idx[MAIN].iloc[-1]:.1f}",
+        "FsIndexBench": f"{idx['benchmark'].iloc[-1]:.1f}",
+        "FsIndexLo": f"{idx[MAIN].loc[year_ago:].min():.1f}",
+        "FsIndexHi": f"{idx[MAIN].loc[year_ago:].max():.1f}",
+        # prices and position on the last day of the sample
+        "FsCOne": f"{curve['c1'].iloc[-1]:.2f}",
+        "FsCTwo": f"{curve['c2'].iloc[-1]:.2f}",
+        "FsCFour": f"{curve['c4'].iloc[-1]:.2f}",
+        "FsCTwoLo": f"{curve['c2'].loc[year_ago:].min():.2f}",
+        "FsCTwoHi": f"{curve['c2'].loc[year_ago:].max():.2f}",
+        "FsSlope": ("+" if slope.iloc[-1] > 0 else "") + pct(slope.iloc[-1]),
+        "FsCurve": "backwardation" if slope.iloc[-1] > 0 else "contango",
+        "FsCurveSince": day(since(slope)),
+        "FsPosition": "Long" if pos.iloc[-1] > 0 else "Short",
+        "FsPosLev": num(abs(pos.iloc[-1])),
+        "FsPosSince": day(since(pos)),
+        # sizing and leverage, out of sample
+        "FsGrossMain": num(m["gross_exposure"]),
+        "FsAtCap": pct((period(pos, cfg["periods"]["oos"]).abs() >= cfg["sizing"]["max_leverage"] - 1e-9).mean(), 0),
+        "FsCalmarBench": num(b["calmar"]) if b["cagr"] > 0 else "neg.",
+        "FsCalmarMain": num(m["calmar"]),
+        "FsBetaMain": num(m["beta"]),
+        "FsAlphaMain": pct(m["alpha_ann"]),
+        "FsNetMain": num(m["net_exposure"]),
+        "FsLongMain": pct(m["time_long"], 0),
+        "FsLongBench": pct(b["time_long"], 0),
+    }
+    for key, tag, fmt in (
+        ("cagr", "Cagr", pct),
+        ("ann_vol", "Vol", pct),
+        ("sharpe", "Sharpe", num),
+        ("max_dd", "Mdd", pct),
+        ("skew", "Skew", num),
+        ("kurt", "Kurt", lambda x: num(x, 1)),
+        ("var99", "Var", pct),
+        ("es99", "Es", pct),
+        ("hit_rate_w", "Hit", pct),
+        ("avg_win_w", "Win", pct),
+        ("avg_loss_w", "Loss", pct),
+        ("turnover", "Turn", lambda x: f"{x:.0f}"),
+        ("cost_drag", "Cost", lambda x: pct(x, 2)),
+    ):
+        n[f"Fs{tag}Main"], n[f"Fs{tag}Bench"] = pair(key, fmt)
+    n["FsSlipMain"], n["FsSlipBench"] = pct(slip_share * m["cost_drag"], 2), pct(slip_share * b["cost_drag"], 2)
+    # trailing returns; "since inception" is the CAGR of the summary table
+    for name, tag in ((MAIN, "Main"), ("benchmark", "Bench")):
+        for suffix, months, annualise in FS_WINDOWS:
+            start = pd.Timestamp(end.year - 1, 12, 31) if months == 0 else end - pd.DateOffset(months=months)
+            n[f"FsPerf{tag}{suffix}"] = num(100 * trailing(idx[name], start, annualise), 1)
+        n[f"FsPerf{tag}Incep"] = num(100 * s.at[name, "cagr"], 1)
+    # stress episodes inside the out-of-sample period (excess returns, as in tab_stress.tex)
+    for tag, label in FS_STRESS.items():
+        n[f"FsStress{tag}Main"] = pct(R["stress"].at[label, f"{MAIN}_ret"], 0)
+        n[f"FsStress{tag}Bench"] = pct(R["stress"].at[label, "benchmark_ret"], 0)
+    lines = [f"\\newcommand{{\\N{k}}}{{{v}}}" for k, v in n.items()]
+    write("fs_numbers.tex", "% generated by wti.report (factsheet_numbers) - do not edit\n" + "\n".join(lines))
 
 
 # ----------------------------------------------------------------------------- figures
@@ -403,7 +541,7 @@ def end_label(ax, series: pd.Series, text: str, color: str, dy: float = 0.0) -> 
         xytext=(4, dy),
         textcoords="offset points",
         color=INK2,
-        fontsize=6.5,
+        fontsize=7,
         va="center",
     )
     ax.plot(series.index[-1], series.iloc[-1], "o", ms=2.5, color=color)
@@ -413,7 +551,9 @@ def fig_performance(R: dict) -> None:
     bts, cfg = R["backtests"], R["cfg"]
     start = pd.Timestamp(cfg["periods"]["validation"][0])
     oos0, oos1 = (pd.Timestamp(x) for x in cfg["periods"]["oos"])
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(FULL, 2.25), sharex=True, gridspec_kw={"height_ratios": [2.6, 1]})
+    fig, (ax, ax2) = plt.subplots(
+        2, 1, figsize=(FULL, 2.1), sharex=True, gridspec_kw={"height_ratios": [2.6, 1]}, layout="constrained"
+    )
     for name in ["benchmark", "long_vol", "var_vol", MAIN]:
         w = metrics.wealth(bts[name].loc[start:, "total"])
         ax.plot(
@@ -425,7 +565,7 @@ def fig_performance(R: dict) -> None:
             label=NAMES[name],
         )
     ax.set_yscale("log")
-    ticks = [2.0**k for k in range(-5, 6)]
+    ticks = [4.0**k for k in range(-2, 4)]
     ax.set_yticks(ticks)
     ax.set_yticklabels([f"1/{int(1 / t)}" if t < 1 else f"{t:g}" for t in ticks])
     ax.minorticks_off()
@@ -450,6 +590,7 @@ def fig_performance(R: dict) -> None:
     ax2.set_ylabel("Drawdown")
     ax2.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
     ax2.set_ylim(-1, 0.02)
+    ax2.set_yticks([-1.0, -0.5, 0.0])
     ax2.xaxis.set_major_locator(mdates.YearLocator(2))
     ax2.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     ax.set_xlim(start, oos1 + pd.Timedelta(days=30))
@@ -460,7 +601,7 @@ def fig_performance(R: dict) -> None:
 def fig_evidence(R: dict) -> None:
     """Stylized facts, volatility forecast and VAR impulse responses."""
     acf, vol, V = R["acf"], R["vol"], R["var"]
-    fig, axes = plt.subplots(2, 3, figsize=(FULL, 2.95))
+    fig, axes = plt.subplots(2, 3, figsize=(FULL, 2.8))
     ax = axes[0, 0]
     lags = acf.index[1:]
     ax.bar(lags, acf["r"].iloc[1:], color=GREY, width=0.8, label="$r_t$")
@@ -470,7 +611,8 @@ def fig_evidence(R: dict) -> None:
     ax.axhspan(-1.96 / np.sqrt(n), 1.96 / np.sqrt(n), color=SHADE, lw=0)
     ax.set_title("(a) ACF of $r$ and $|r|$, 1985\u20132009")
     ax.set_xlabel("Lag (days)")
-    ax.legend(loc="upper right")
+    ax.set_ylim(-0.05, 0.3)
+    ax.legend(loc="upper right", ncols=2, handlelength=1.2, columnspacing=0.8)
 
     ax = axes[0, 1]
     sigma = vol["sigma_ann"].loc["2007-05-10":]
@@ -478,14 +620,15 @@ def fig_evidence(R: dict) -> None:
     weekly = (
         pd.concat([sigma.rename("garch"), (ovx / 100).rename("ovx")], axis=1, join="inner").resample("W-FRI").last()
     )
-    ax.plot(weekly.index, weekly["ovx"], color=GREY, lw=0.8, label="OVX (implied)")
-    ax.plot(weekly.index, weekly["garch"], color=BLUE, lw=0.9, label=f"{R['cfg']['garch']['spec']} forecast")
+    ax.plot(weekly.index, weekly["ovx"], color=GREY, lw=0.8, label="OVX")
+    ax.plot(weekly.index, weekly["garch"], color=BLUE, lw=0.9, label=R["cfg"]["garch"]["spec"].replace("-t", "-$t$"))
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
-    ax.set_title("(b) GARCH vs implied volatility")
+    ax.set_title("(b) EGARCH-$t$ vs implied volatility")
     ax.legend(loc="upper left", handlelength=1.2)
     ax.xaxis.set_major_locator(mdates.YearLocator(4))
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
-    ax.set_ylim(0, 1.6)
+    ax.set_ylim(0, 2.05)
+    ax.set_yticks([0, 0.5, 1.0, 1.5, 2.0])
 
     ax = axes[0, 2]
     pos = R["backtests"][MAIN]["pos"].loc[R["cfg"]["periods"]["validation"][0] :]
@@ -498,10 +641,10 @@ def fig_evidence(R: dict) -> None:
         color=BLUE,
         alpha=0.55,
         lw=0,
-        label="long (backwardation)",
+        label="long",
     )
     ax.fill_between(
-        weekly_pos.index, weekly_pos, 0, where=weekly_pos < 0, color=ORANGE, alpha=0.55, lw=0, label="short (contango)"
+        weekly_pos.index, weekly_pos, 0, where=weekly_pos < 0, color=ORANGE, alpha=0.55, lw=0, label="short"
     )
     ax.axhline(0, color=INK2, lw=0.5)
     ax.set_title("(c) Exposure, multiple of capital")
@@ -527,6 +670,7 @@ def fig_evidence(R: dict) -> None:
         ax.plot(h, point, color=BLUE, lw=1.2, marker="o", ms=2.2, label="point estimate")
         ax.axhline(0, color=INK2, lw=0.5)
         ax.set_title(title)
+        ax.set_xticks([0, 4, 8, 12])
         ax.set_xlabel("Weeks after a one-s.d. shock")
         ax.set_ylabel(unit)
     handles, labels = axes[1, 0].get_legend_handles_labels()
@@ -550,6 +694,8 @@ ROBUST_LABEL = {
 def robust_label(group: str, variant: str) -> str:
     if variant.startswith("EWMA"):
         return "EWMA volatility (0.94)"
+    if group == "Leverage cap":
+        variant = variant.replace("x", "\u00d7")
     return ROBUST_LABEL.get(group, "{}").format(variant)
 
 
@@ -559,9 +705,9 @@ def fig_girf(R: dict) -> None:
     h = np.arange(irf.shape[0])
     fig, axes = plt.subplots(1, 3, figsize=(FULL, 1.75))
     panels = [
-        (axes[0], 1, 0, False, "Slope after an inventory shock", "pp p.a."),
-        (axes[1], 2, 0, True, "Cum. return after an inventory shock", "%"),
-        (axes[2], 2, 1, True, "Cum. return after a slope shock", "%"),
+        (axes[0], 1, 0, False, "(a) Slope after an inventory shock", "pp p.a."),
+        (axes[1], 2, 0, True, "(b) Cum. return after inventory shock", "%"),
+        (axes[2], 2, 1, True, "(c) Cum. return after a slope shock", "%"),
     ]
     for ax, i, j, cum, title, unit in panels:
         point, draws = irf[:, i, j], boot[:, :, i, j]
@@ -572,6 +718,7 @@ def fig_girf(R: dict) -> None:
         ax.plot(h, point, color=BLUE, lw=1.2, marker="o", ms=2.2)
         ax.axhline(0, color=INK2, lw=0.5)
         ax.set_title(title)
+        ax.set_xticks([0, 4, 8, 12])
         ax.set_xlabel("Weeks after a one-s.d. shock")
         ax.set_ylabel(unit)
     fig.tight_layout(w_pad=1.0)
@@ -582,40 +729,39 @@ def fig_girf(R: dict) -> None:
 def fig_robustness(R: dict) -> None:
     rb = R["robustness"]
     rb = rb[rb["strategy"] == MAIN].iloc[::-1].reset_index(drop=True)
-    fig, ax = plt.subplots(figsize=(3.25, 2.3))
+    fig, ax = plt.subplots(figsize=(3.39, 2.45), layout="constrained")
     y = np.arange(len(rb))
     ax.scatter(rb["sharpe_val"], y, s=14, facecolors="white", edgecolors=BLUE, lw=0.9, label="Validation", zorder=3)
     ax.scatter(rb["sharpe_oos"], y, s=14, color=BLUE, label="Out-of-sample", zorder=3)
     for yi, (a, b) in enumerate(zip(rb["sharpe_val"], rb["sharpe_oos"], strict=True)):
         ax.plot([a, b], [yi, yi], color=GRID, lw=1.0, zorder=1)
     base = rb.loc[rb["group"] == "Baseline"].iloc[0]
-    ax.axvline(base["sharpe_oos"], color=BLUE, lw=0.6, ls=":")
+    ax.axvline(base["sharpe_oos"], color=BLUE, lw=0.6, ls=":", label="Selected, OOS")
     bench = R["summary"]["oos"].at["benchmark", "sharpe"]
-    ax.axvline(bench, color=GREY, lw=0.8)
-    ax.text(bench + 0.015, -0.55, "benchmark, OOS", color=INK2, fontsize=6, va="bottom")
+    ax.axvline(bench, color=GREY, lw=0.8, label="Benchmark, OOS")
     ax.set_yticks(y)
-    ax.set_yticklabels([robust_label(g, v) for g, v in zip(rb["group"], rb["variant"], strict=True)], fontsize=6.2)
+    ax.set_yticklabels([robust_label(g, v) for g, v in zip(rb["group"], rb["variant"], strict=True)], fontsize=6.5)
     ax.grid(axis="x", color=GRID, lw=0.5)
     ax.grid(axis="y", visible=False)
     ax.set_xlabel("Sharpe ratio")
     ax.set_xlim(-0.05, 1.0)
-    ax.set_ylim(-0.7, len(rb) - 0.1)
-    ax.legend(loc="lower center", bbox_to_anchor=(0.45, 1.0), ncols=2, handletextpad=0.3)
+    ax.set_ylim(-0.6, len(rb) - 0.4)
+    ax.legend(loc="lower center", bbox_to_anchor=(0.4, 1.0), ncols=2, handletextpad=0.4, columnspacing=1.0)
     fig.savefig(FIGURES / "fig_robustness.pdf")
     plt.close(fig)
 
 
 def fig_inputs(R: dict) -> None:
     panel = R["inputs"]["panel"]
-    fig, axes = plt.subplots(1, 2, figsize=(FULL, 1.8))
+    fig, axes = plt.subplots(1, 2, figsize=(FULL, 1.8), sharex=True)
     ax = axes[0]
     s = panel["slope"]
     ax.fill_between(s.index, s, 0, where=s > 0, color=BLUE, alpha=0.6, lw=0, label="backwardation")
     ax.fill_between(s.index, s, 0, where=s <= 0, color=ORANGE, alpha=0.6, lw=0, label="contango")
     ax.axvline(pd.Timestamp("2010-01-01"), color=INK2, lw=0.6, ls=":")
-    ax.set_title("(a) Roll yield ln(C2/C4) × 6, % p.a., weekly")
-    ax.set_ylim(-60, 60)
-    ax.legend(loc="lower left", ncols=2)
+    ax.set_title("(a) Slope 6 ln(C2/C4), % p.a., weekly")
+    ax.set_ylim(-60, 75)
+    ax.legend(loc="upper left", ncols=2, borderaxespad=0.1, handlelength=1.0)
     ax = axes[1]
     inv = panel["inv"].rolling(13).mean()
     ax.plot(inv.index, inv, color=BLUE, lw=0.8)
@@ -632,58 +778,84 @@ def fig_inputs(R: dict) -> None:
 
 def fig_rolling(R: dict) -> None:
     bts = R["backtests"]
-    fig, ax = plt.subplots(figsize=(FULL, 1.7))
+    fig, ax = plt.subplots(figsize=(FULL, 1.7), layout="constrained")
     for name in ("benchmark", MAIN):
         x = bts[name]["excess"].loc["1996":]
         roll = x.rolling(252).mean() / x.rolling(252).std() * np.sqrt(252)
         ax.plot(roll.index, roll, color=COLORS[name], lw=1.3 if name == MAIN else 0.9, label=NAMES[name])
     ax.axhline(0, color=INK2, lw=0.5)
     ax.axvspan(pd.Timestamp("2010-01-01"), pd.Timestamp("2024-04-05"), color=SHADE, zorder=0, lw=0)
-    ax.set_title("Rolling 1-year Sharpe ratio")
+    ax.set_ylabel("Sharpe ratio, 252 days")
     ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), ncols=2)
+    ax.set_xlim(pd.Timestamp("1996-01-01"), pd.Timestamp("2024-06-30"))
     ax.xaxis.set_major_locator(mdates.YearLocator(2))
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     fig.savefig(FIGURES / "fig_rolling_sharpe.pdf")
     plt.close(fig)
 
 
+def minus(text: str) -> str:
+    """Typographic minus for labels drawn as plain text (tick labels already use one)."""
+    return text.replace("-", "\u2212")
+
+
 def fig_factsheet(R: dict) -> None:
-    bts, cfg = R["backtests"], R["cfg"]
-    oos = cfg["periods"]["oos"]
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(4.3, 2.2), sharex=True, gridspec_kw={"height_ratios": [2.4, 1]})
+    """Factsheet charts, drawn at their printed width so that 6-pt labels stay 6 pt on the page."""
+    idx = {name: fs_index(R, name) for name in ("benchmark", MAIN)}
+    fig, (ax, ax2) = plt.subplots(
+        2, 1, figsize=(FS_RIGHT, 2.2), sharex=True, gridspec_kw={"height_ratios": [2.4, 1], "hspace": 0.12}
+    )
     for name in ("benchmark", MAIN):
-        x = period(bts[name], oos)["total"]
-        w = 100 * metrics.wealth(x)
-        ax.plot(w.index, w, color=COLORS[name], lw=1.6 if name == MAIN else 1.0, label=NAMES[name])
-        end_label(ax, w, f"{w.iloc[-1]:.0f}", COLORS[name])
-        dd = metrics.drawdown(x)
-        ax2.fill_between(dd.index, dd, 0, color=COLORS[name], alpha=0.35 if name == MAIN else 0.25, lw=0)
+        w = idx[name]
+        ax.plot(w.index, w, color=COLORS[name], lw=1.2 if name == MAIN else 0.9, label=FS_LABEL[name])
+        end_label(ax, w, f"{w.iloc[-1]:.1f}", COLORS[name])
+        dd = w / w.cummax() - 1.0
+        ax2.fill_between(dd.index, dd, 0, color=COLORS[name], alpha=0.3 if name == MAIN else 0.2, lw=0)
         ax2.plot(dd.index, dd, color=COLORS[name], lw=0.6)
     ax.axhline(100, color=INK2, lw=0.5)
-    ax.set_ylabel("Index, 01/2010 = 100")
-    ax.legend(loc="upper left")
+    ax.set_ylabel(f"Index, {day(idx[MAIN].index[0])} = 100")
+    ax.set_ylim(0, None)
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(handles[::-1], labels[::-1], loc="upper left", fontsize=6.5)
     ax2.set_ylabel("Drawdown")
+    ax2.set_ylim(-1.0, 0.05)
+    ax2.set_yticks([-1.0, -0.5, 0.0])
     ax2.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
     ax2.xaxis.set_major_locator(mdates.YearLocator(2))
     ax2.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
-    ax.set_xlim(pd.Timestamp(oos[0]), pd.Timestamp("2025-03-01"))
+    ax.set_xlim(idx[MAIN].index[0], idx[MAIN].index[-1] + pd.Timedelta(days=330))
+    for a in (ax, ax2):
+        a.tick_params(labelsize=6)
+        a.yaxis.label.set_size(6.5)
     fig.savefig(FIGURES / "fs_cumulative.pdf")
     plt.close(fig)
 
-    years = range(2010, 2025)
-    annual = {
-        n: [(1 + period(bts[n], oos)["total"].loc[str(y)]).prod() - 1 for y in years] for n in ("benchmark", MAIN)
-    }
-    fig, ax = plt.subplots(figsize=(4.3, 1.25))
+    years = sorted(set(idx[MAIN].index.year[1:]))
+    annual = {n: [w.loc[str(y)].iloc[-1] / w.loc[: str(y - 1)].iloc[-1] - 1 for y in years] for n, w in idx.items()}
+    fig, ax = plt.subplots(figsize=(FS_RIGHT, 1.3))
     x = np.arange(len(years))
-    ax.bar(x - 0.19, annual["benchmark"], width=0.36, color=GREY, label="Benchmark")
-    ax.bar(x + 0.19, annual[MAIN], width=0.36, color=BLUE, label="Strategy")
+    ax.bar(x - 0.2, annual["benchmark"], width=0.38, color=GREY, label="Benchmark")
+    ax.bar(x + 0.2, annual[MAIN], width=0.38, color=BLUE, label="Strategy")
     ax.axhline(0, color=INK2, lw=0.5)
     ax.set_xticks(x)
-    ax.set_xticklabels([f"{y}" if y != 2024 else "2024*" for y in years], fontsize=5.8)
+    ax.set_xticklabels([str(y) for y in years])  # the partial last year is named in the factsheet heading
+    ax.set_axisbelow(True)
+    ax.set_xlim(-0.6, len(years) - 0.4)
+    ax.tick_params(axis="x", length=0, labelsize=6)
+    ax.tick_params(axis="y", labelsize=6)
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
-    ax.legend(loc="lower left", ncols=1, handlelength=1.0, borderaxespad=0.2)
     ax.set_ylim(-0.75, 1.0)
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(
+        handles[::-1],
+        labels[::-1],
+        loc="upper left",
+        ncols=2,
+        fontsize=6.5,
+        handlelength=1.0,
+        columnspacing=1.2,
+        borderaxespad=0.1,
+    )
     fig.savefig(FIGURES / "fs_annual.pdf")
     plt.close(fig)
 
@@ -692,39 +864,42 @@ def fig_heatmap(R: dict) -> None:
     """Monthly total returns of the strategy, out-of-sample, as a diverging heatmap."""
     from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 
-    x = period(R["backtests"][MAIN], R["cfg"]["periods"]["oos"])["total"]
-    monthly = (1 + x).groupby([x.index.year, x.index.month]).prod() - 1
-    table = monthly.unstack()
-    yearly = (1 + x).groupby(x.index.year).prod() - 1
+    w = fs_index(R, MAIN)
+    month_end = w.groupby([w.index.year, w.index.month]).last()
+    table = (month_end / month_end.shift() - 1).iloc[1:].unstack()
+    year_end = w.groupby(w.index.year).last()
+    yearly = (year_end / year_end.shift() - 1).iloc[1:]
     cmap = LinearSegmentedColormap.from_list("div", ["#d03b3b", "#f0efec", "#2a78d6"])
     norm = TwoSlopeNorm(vcenter=0.0, vmin=-0.25, vmax=0.25)
-    fig, ax = plt.subplots(figsize=(4.3, 1.95))
-    ax.imshow(table.to_numpy(dtype=float), cmap=cmap, norm=norm, aspect="auto")
-    for (i, j), v in np.ndenumerate(table.to_numpy(dtype=float)):
+    fig, ax = plt.subplots(figsize=(FS_RIGHT, 2.05))
+    values = table.to_numpy(dtype=float)
+    ax.imshow(values, cmap=cmap, norm=norm, aspect="auto")
+    for (i, j), v in np.ndenumerate(values):
         if np.isfinite(v):
-            label = f"{100 * v:.0f}".replace("-0", "0") if abs(100 * v) < 0.5 else f"{100 * v:.0f}"
-            ax.text(j, i, label, ha="center", va="center", fontsize=5.2, color="white" if abs(v) > 0.15 else INK)
+            label = "0" if abs(100 * v) < 0.5 else minus(f"{100 * v:.0f}")
+            ax.text(j, i, label, ha="center", va="center", fontsize=5.5, color="white" if abs(v) > 0.15 else INK)
     for i, y in enumerate(table.index):
         ax.text(
-            12.15,
+            12.2,
             i,
-            f"{100 * yearly.loc[y]:.0f}%",
-            ha="left",
+            minus(f"{100 * yearly.loc[y]:.0f}"),
+            ha="center",
             va="center",
-            fontsize=5.4,
+            fontsize=5.8,
             color=INK,
             fontweight="semibold",
         )
-    ax.set_xticks(range(12))
-    ax.set_xticklabels(["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"], fontsize=6)
+    ax.set_xticks(list(range(12)) + [12.2])
+    ax.set_xticklabels(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Year"])
+    ax.get_xticklabels()[-1].set_fontweight("semibold")
+    ax.xaxis.tick_top()
     ax.set_yticks(range(len(table.index)))
-    ax.set_yticklabels(table.index, fontsize=5.8)
-    ax.tick_params(length=0)
+    ax.set_yticklabels([str(y) for y in table.index])
+    ax.tick_params(length=0, labelsize=6, pad=2)
     ax.grid(False)
     for spine in ax.spines.values():
         spine.set_visible(False)
-    ax.text(12.15, -1.0, "Year", ha="left", va="center", fontsize=5.6, color=INK2)
-    ax.set_xlim(-0.5, 13.3)
+    ax.set_xlim(-0.5, 12.75)
     fig.savefig(FIGURES / "fs_heatmap.pdf")
     plt.close(fig)
 
@@ -740,6 +915,9 @@ def numbers(R: dict) -> None:
     order = V["order"]
     rb = R["robustness"]
     carry_rows = rb[(rb["strategy"] == MAIN) & (rb["group"] != "Baseline")]
+    ck = R["checks"]
+    weekly_sigma = vol["sigma_ann"].reindex(inp["panel"].index)
+    cap_vol = cfg["sizing"]["target_vol"] / cfg["sizing"]["max_leverage"]  # forecast vol below which the cap binds
     boot_oos = mt["bootstrap_oos"]
     sub = R["subperiods"]
     specs = vol["specs"]
@@ -782,6 +960,8 @@ def numbers(R: dict) -> None:
         "GarchLbZsq": pval(gd["lb10_p_z2"]),
         "GarchHalfLife": f"{gd['half_life_days']:.0f}",
         "NIncomplete": str(inp["n_incomplete"]),
+        "SlopeClipN": str(int((inp["panel"]["slope"] < -60).sum())),
+        "SlopeMin": num(inp["panel"]["slope"].min(), 0),
         "AdfSlope": num(ur.at["slope", "adf_stat"]),
         "AdfCritOne": num(ur.at["slope", "adf_crit1"]),
         "AdfMaxOther": num(ur.loc[["inv", "r"], "adf_stat"].max(), 1),
@@ -878,6 +1058,14 @@ def numbers(R: dict) -> None:
         "RobLongFlatDd": pct(rb.loc[rb["variant"] == "Long/flat (no shorts)", "maxdd_oos"].iloc[0], 0),
         "RobMonthly": num(rb.loc[rb["variant"] == "Monthly", "sharpe_oos"].iloc[0]),
         "RobBand": num(rb.loc[rb["variant"].str.startswith("Neutral"), "sharpe_oos"].iloc[0]),
+        "BreakEvenTicks": f"{ck['breakeven']['ticks_zero']:.0f}",
+        "BreakEvenBench": f"{ck['breakeven']['ticks_bench']:.0f}",
+        "PlaceboP": pct(ck["placebo"]["p_value"], 0),
+        "PlaceboDraws": f"{ck['placebo']['draws']:,}".replace(",", "{,}"),
+        "PlaceboLong": pct(ck["placebo"]["share_long"], 0),
+        "PlaceboSpell": f"{ck['placebo']['mean_spell_weeks']:.0f}",
+        "UncappedSharpe": num(ck["uncapped_sharpe_oos"]),
+        "CapBindOos": pct((period(weekly_sigma, cfg["periods"]["oos"]) < cap_vol).mean(), 0),
         "RobTwoThree": num(rb.loc[rb["variant"] == "Slope from C2/C3", "sharpe_oos"].iloc[0]),
         "VarHitBench": pct(risk_b.loc[("oos", 0.01), "hit_rate"], 2),
         "VarKupBench": pval(risk_b.loc[("oos", 0.01), "kupiec_pvalue"]),
@@ -892,6 +1080,66 @@ def numbers(R: dict) -> None:
         "StressOpecBench": pct(st.at["OPEC price war", "benchmark_ret"], 0),
         "StressRussia": pct(st.at["Russia-Ukraine spike", f"{MAIN}_ret"], 0),
     }
+    # H1 size: share of the slope's 12-week forecast-error variance due to inventory shocks (Cholesky)
+    fe, fe_b = (irf**2).sum(axis=0), (boot**2).sum(axis=1)
+    n["FevdSlopeInv"] = pct(fe[1, 0] / fe[1].sum(), 0)
+    n["FevdSlopeInvLo"], n["FevdSlopeInvHi"] = (pct(q, 1) for q in band(fe_b[:, 1, 0] / fe_b[:, 1].sum(axis=1)))
+    # H3: range of calendar-year realised volatility out of sample (full years), with and without targeting
+    for name, key in (("carry", "Carry"), (MAIN, "Main")):
+        x = period(R["backtests"][name], cfg["periods"]["oos"])["excess"]
+        by_year = x.groupby(x.index.year)
+        yv = (by_year.std() * np.sqrt(252))[by_year.size() >= 200]  # full calendar years only
+        n[f"YearVol{key}Lo"], n[f"YearVol{key}Hi"] = pct(yv.min(), 0), pct(yv.max(), 0)
+    # out-of-sample attribution: roll yield (gap C1/C2 at each roll) vs price change of the generic C2
+    price_chg = (inp["curve"]["c2"] / inp["curve"]["c2"].shift(1) - 1).reindex(inp["rolled"].index)
+    roll = inp["rolled"]["ret"] - price_chg  # non-zero only on roll days: C1_t/C2_{t-1} - C2_t/C2_{t-1}
+    for name, key in (("benchmark", "Bench"), (MAIN, "Main")):
+        b = period(R["backtests"][name], cfg["periods"]["oos"])
+        held = R["backtests"][name]["pos"].shift(1).reindex(b.index)
+        earned = (held * roll.reindex(b.index)).sum() / (len(b) / 252)
+        n[f"Roll{key}"] = pct(earned if key == "Main" else -earned)  # the benchmark's figure is a loss
+        n[f"Gross{key}"] = pct(b["gross"].sum() / (len(b) / 252))
+    # H3 mechanism: exposure and carry's result by terciles of the volatility forecast, out of sample
+    oos = cfg["periods"]["oos"]
+    sig = vol["sigma_ann"].shift(1)  # forecast for day t, made at the close of t-1
+    main_oos, carry_oos = period(R["backtests"][MAIN], oos), period(R["backtests"]["carry"], oos)
+    terc = pd.qcut(sig.reindex(main_oos.index), 3, labels=["low", "mid", "high"])
+    lev = main_oos["pos"].shift(1).abs().groupby(terc, observed=True).mean()
+    n["TercLevLow"], n["TercLevHigh"] = num(lev["low"]), num(lev["high"])
+    n["TercCarryHigh"] = num(metrics.sharpe(carry_oos["excess"][terc == "high"]))
+    # the deepest out-of-sample drawdown: its window and what the benchmark did meanwhile
+    wealth = metrics.wealth(main_oos["total"])
+    trough = metrics.drawdown(main_oos["total"]).idxmin()
+    peak = wealth.loc[:trough].idxmax()
+    inside = period(R["backtests"]["benchmark"], oos)["excess"].loc[peak:trough].iloc[1:]
+    n["MddPeak"], n["MddTrough"] = f"{peak:%B %Y}", f"{trough:%B %Y}"
+    n["MddBenchRet"] = pct((1 + inside).prod() - 1, 0)
+    # search control: alternative design settings that beat the frozen configuration on validation
+    base_val = rb.loc[(rb["group"] == "Baseline") & (rb["strategy"] == MAIN), "sharpe_val"].iloc[0]
+    design = carry_rows[carry_rows["group"].isin(DESIGN_GROUPS)]
+    n["RobDesignN"], n["RobBeatVal"] = str(len(design)), str(int((design["sharpe_val"] > base_val).sum()))
+    best = design.loc[design["sharpe_val"].idxmax()]
+    n["RobValBest"], n["RobValBestOos"], n["RobValBestName"] = (
+        num(best["sharpe_val"]),
+        num(best["sharpe_oos"]),
+        best["variant"].lower(),
+    )
+    n["RobRankCorr"] = num(design["sharpe_val"].corr(design["sharpe_oos"], method="spearman"))
+    # annualisation with 252 days against the observed number of returns a year (gap days are dropped)
+    for p, tag in (("validation", "Val"), ("oos", "Oos")):
+        x = period(R["backtests"][MAIN], cfg["periods"][p])
+        per_year = len(x) / ((x.index[-1] - x.index[0]).days / 365.25)
+        n[f"ObsPerYear{tag}"] = f"{per_year:.0f}"
+        n[f"AnnBias{tag}"] = pct(np.sqrt(252 / per_year) - 1, 1 if tag == "Oos" else 0)
+    # econometric diagnostics quoted in Section 3 and Appendix D
+    facts_is = R["facts"].iloc[:, 0]
+    n["AcfOneR"] = num(facts_is["acf1_r"], 3)
+    n["LbRobustP"] = pval(facts_is["ar10_hc3_p"])
+    n["VarMaxRoot"] = num(1 / V["diagnostics"]["min_root_modulus"])
+    n["PortmMaxP"] = pval(V["order_fits"]["portmanteau_pvalue"].max())
+    n["LbSlopeThree"] = pval(V["order_fits"].at[3, "lb12_p_slope"])
+    n["ArchLmMaxP"] = pval(max(V["diagnostics"][f"archlm4_p_{c}"] for c in ("slope", "r")))
+    n["IrfEightSigWeeks"] = str(V["irf8_slope_inv_sig_weeks"])
     for p, tag in (("validation", "Val"), ("oos", "Oos")):
         s = S[p]
         for name, key in (
@@ -918,6 +1166,9 @@ def numbers(R: dict) -> None:
         n[f"{tag}SharpeSe"] = num(m["sharpe_se"])
         n[f"{tag}EsMain"] = pct(m["es99"])
         n[f"{tag}EsBench"] = pct(s.at["benchmark", "es99"])
+        n[f"{tag}SkewBench"] = num(s.at["benchmark", "skew"])
+        n[f"{tag}MeanMain"] = pct(m["ann_return"])
+        n[f"{tag}MeanBench"] = pct(s.at["benchmark", "ann_return"])
     lines = [f"\\newcommand{{\\N{k}}}{{{v}}}" for k, v in n.items()]
     write("numbers.tex", "% generated by wti.report - do not edit\n" + "\n".join(lines))
 
@@ -933,9 +1184,9 @@ def main() -> None:
         table_performance,
         table_risk,
         table_robustness,
+        table_checks,
         table_params,
         table_data,
-        table_factsheet,
         fig_performance,
         fig_evidence,
         fig_girf,
@@ -944,6 +1195,7 @@ def main() -> None:
         fig_rolling,
         fig_factsheet,
         fig_heatmap,
+        factsheet_numbers,
         numbers,
     ):
         build(R)

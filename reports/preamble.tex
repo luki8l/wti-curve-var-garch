@@ -3,6 +3,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage[sc]{mathpazo}
 \usepackage[scaled=0.9]{helvet}
+\renewcommand{\ttdefault}{lmtt}  % Latin Modern Typewriter: Type 1 on every TeX installation (no bitmap ec fonts)
 \usepackage{microtype}
 \usepackage{amsmath}
 \usepackage{booktabs}
@@ -14,6 +15,7 @@
 \usepackage{caption}
 \usepackage{titlesec}
 \usepackage{fancyhdr}
+\usepackage{xurl}  % URLs may break anywhere (long CME/EIA links in the references)
 \usepackage[hidelinks]{hyperref}
 
 \definecolor{accent}{HTML}{1C5CAB}
@@ -25,6 +27,7 @@
 \newcommand{\TeamMembers}{Lukas Lobnig, Niklas Omann, Noemi Pirrello, Adrian Rupp}
 \newcommand{\ProjectTitle}{Earning the Roll}
 \newcommand{\ProjectSubtitle}{A volatility-targeted carry strategy for WTI crude oil futures}
+\hypersetup{pdftitle={\ProjectTitle: \ProjectSubtitle}, pdfauthor={\TeamMembers}}
 
 % generated numbers use \textminus; inside math it must be a math minus (otherwise it prints as "=")
 \let\textminusorig\textminus

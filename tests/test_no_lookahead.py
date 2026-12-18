@@ -35,9 +35,10 @@ def test_garch_forecasts_ignore_future_data():
     cut = idx[1200]
     shocked = y.copy()
     shocked.loc[shocked.index > cut] *= 4.0
-    a = garch.walk_forward(y, "GJR-t", idx[1000], refit_every=50)
-    b = garch.walk_forward(shocked, "GJR-t", idx[1000], refit_every=50)
+    a = garch.walk_forward(y, "EGARCH-t", idx[1000], refit_every=50)  # the configured model
+    b = garch.walk_forward(shocked, "EGARCH-t", idx[1000], refit_every=50)
     assert np.allclose(a.loc[:cut, "h1"], b.loc[:cut, "h1"])
+    assert not np.allclose(a.loc[cut:, "h1"].iloc[1:], b.loc[cut:, "h1"].iloc[1:])
 
 
 def test_positions_start_after_execution_lag():
@@ -65,6 +66,8 @@ def test_seasonal_mean_uses_prior_years_only():
     stocks = pd.Series(300_000 * np.exp(np.cumsum(rng.normal(0, 0.01, len(weeks)))), index=weeks)
     a = abnormal_inventory_change(stocks)
     shocked = stocks.copy()
-    shocked.loc["2009":] *= 1.5
+    late = shocked.index.year >= 2009
+    shocked[late] *= np.exp(rng.normal(0, 0.05, late.sum()))  # changes every weekly change from 2009
     b = abnormal_inventory_change(shocked)
     assert np.allclose(a.loc[:"2008"].dropna(), b.loc[:"2008"].dropna())
+    assert not np.allclose(a.loc["2009":].dropna(), b.loc["2009":].dropna())

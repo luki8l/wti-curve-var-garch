@@ -1,18 +1,20 @@
 .PHONY: all data analysis assets pdf test lint clean
 
+PYTHON ?= python3
+
 all: analysis assets pdf
 
 data:
-	python scripts/download_data.py
+	$(PYTHON) scripts/download_data.py
 
 analysis:
-	python -m wti.analysis
+	$(PYTHON) -m wti.analysis
 
 assets:
-	python -m wti.report
+	$(PYTHON) -m wti.report
 
 pdf:
-	cd reports && latexmk -pdf -interaction=nonstopmode report.tex factsheet.tex
+	cd reports && SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} FORCE_SOURCE_DATE=1 latexmk -pdf -interaction=nonstopmode report.tex factsheet.tex
 
 test:
 	pytest

@@ -4,6 +4,7 @@ from statsmodels.tsa.api import VAR
 
 from wti import evaluation, metrics, varmodel
 from wti.backtest import Costs, simulate
+from wti.strategies import targets
 
 from .test_no_lookahead import make_panel
 
@@ -47,6 +48,20 @@ def test_drawdown_and_cagr():
     r = pd.Series([0.10, -0.50, 0.20, 0.0], index=idx)
     assert np.isclose(metrics.drawdown(r).min(), -0.5)
     assert np.isclose(metrics.wealth(r).iloc[-1], 1.1 * 0.5 * 1.2)
+    two_years = pd.Series([0.0, 0.21], index=pd.to_datetime(["2020-01-01", "2021-12-31"]))
+    assert np.isclose(metrics.cagr(two_years), 0.10, atol=2e-4)
+
+
+def test_carry_targets_follow_slope_sign_and_vol_target():
+    idx = pd.date_range("2020-01-03", periods=4, freq="W-FRI")
+    slope = pd.Series([10.0, -5.0, 0.0, 3.0], index=idx)
+    sigma = pd.Series([0.35, 0.70, 0.35, 0.10], index=idx)
+    rhat = pd.Series([0.1, 0.1, -0.1, -0.1], index=idx)
+    t = targets(rhat, sigma, slope, target_vol=0.35, max_leverage=2.0)
+    assert t["carry"].tolist() == [1.0, -1.0, 0.0, 1.0]  # long backwardation, short contango
+    assert np.allclose(t["carry_vol"], [1.0, -0.5, 0.0, 2.0])  # 0.35 / 0.10 = 3.5, capped at 2
+    assert np.allclose(t["var_vol"], [1.0, 0.5, -1.0, -2.0])
+    assert (t["benchmark"] == 1.0).all()
 
 
 def test_sharpe_inference_is_sensible():

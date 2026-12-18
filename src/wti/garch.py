@@ -47,14 +47,15 @@ def compare_specs(returns: pd.Series, specs: list[str] | None = None) -> pd.Data
 
 
 def walk_forward(
-    returns: pd.Series, spec: str, start: str | pd.Timestamp, refit_every: int = 21, horizon: int = 5
+    returns: pd.Series, spec: str, start: str | pd.Timestamp, refit_every: int = 21, horizon: int = 1
 ) -> pd.DataFrame:
     """Out-of-sample variance forecasts from an expanding estimation window.
 
     Every `refit_every` days the model is re-estimated on all returns before the
     refit date; until the next refit the parameters are held fixed and the
     variance is filtered forward. Row t holds forecasts made at the close of t:
-    `h1` for day t+1 and `hsum` for the sum over days t+1..t+horizon.
+    `h1` for day t+1 and `hsum` for the sum over days t+1..t+horizon. EGARCH has
+    analytic forecasts only for horizon 1, the horizon the pipeline uses.
     """
     y = returns.dropna()
     first = y.index.searchsorted(pd.Timestamp(start))

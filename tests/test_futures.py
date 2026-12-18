@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from wti.futures import cl_last_trade_date, isolated_spikes, roll_yield, rolled_returns
+from wti.futures import cl_last_trade_date, isolated_spikes, roll_days, roll_yield, rolled_returns
 
 
 def test_may_2020_contract_expired_on_21_april():
@@ -42,3 +42,8 @@ def test_isolated_recording_error_is_flagged(synthetic_curve):
     flagged = isolated_spikes(curve, s["rolls"])
     assert list(zip(flagged["date"], flagged["contract"], strict=True)) == [(bad_day, "c4")]
     assert isolated_spikes(s["curve"], s["rolls"]).empty
+
+
+def test_no_roll_is_dated_after_the_calendar_ends():
+    calendar = pd.bdate_range("2024-03-01", "2024-04-05")  # data end before the May contract's expiry
+    assert list(roll_days(calendar)) == [pd.Timestamp("2024-03-21")]

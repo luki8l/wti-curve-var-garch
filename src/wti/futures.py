@@ -40,6 +40,8 @@ def roll_days(calendar: pd.DatetimeIndex, observed: pd.DatetimeIndex | None = No
         prior = delivery - 1
         if (calendar < pd.Timestamp(prior.year, prior.month, 25)).sum() < 4:
             continue  # calendar starts too late in that month to apply the rule
+        if calendar[-1] < pd.Timestamp(prior.year, prior.month, 25):
+            continue  # calendar ends before the 25th: the expiry cannot be counted back from it
         expiry = cl_last_trade_date(delivery, calendar)
         later = observed[observed > expiry]
         if len(later) and later[0] != observed[0]:

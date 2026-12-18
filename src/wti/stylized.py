@@ -5,6 +5,7 @@ from __future__ import annotations
 import warnings
 
 import pandas as pd
+import statsmodels.api as sm
 from arch import arch_model
 from scipy import stats
 from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
@@ -24,11 +25,16 @@ def facts(logret_pct: pd.Series) -> pd.Series:
         lm_stat, lm_p, *_ = het_arch(r, nlags=10)
         garch_n = arch_model(r, mean="Constant", vol="GARCH", p=1, q=1, dist="normal").fit(disp="off")
     z = garch_n.std_resid.dropna()
+    # Ljung-Box assumes iid errors; under volatility clustering test the AR(10) slopes jointly with HC3
+    lagged = pd.concat({f"L{k}": r.shift(k) for k in range(1, 11)}, axis=1)
+    both = pd.concat([r.rename("y"), lagged], axis=1).dropna()
+    ar10 = sm.OLS(both["y"], sm.add_constant(both.drop(columns="y"))).fit(cov_type="HC3")
     abs_acf = acf(r.abs(), nlags=100, fft=True)
     return pd.Series(
         {
             "acf1_r": acf(r, nlags=1, fft=True)[1],
             "ljung_box10_p": float(lb["lb_pvalue"].iloc[0]),
+            "ar10_hc3_p": float(ar10.f_pvalue),
             "skew": float(stats.skew(r)),
             "kurt_daily": float(stats.kurtosis(r)),
             "jarque_bera_p": float(stats.jarque_bera(r).pvalue),

@@ -6,26 +6,27 @@ Econometrics project, MSc Innovative Finance, University of Liechtenstein.
 The strategy holds the second NYMEX WTI contract long when the futures curve is in
 backwardation and short when it is in contango, and sizes the position each week to
 35% annualised volatility with an EGARCH(1,1)-t forecast. A weekly VAR of inventories,
-curve slope and returns (with impulse responses) documents the storage channel behind the
-signal (its return forecasts do not beat the historical mean); stylized facts
-motivate the volatility model.
+curve slope and returns (with impulse responses) is consistent with the storage channel
+behind the signal: inventory builds flatten the curve, if only slightly (its return forecasts
+do not beat the historical mean). Stylized facts motivate the volatility model.
 
 **Deliverables:** [`reports/report.pdf`](reports/report.pdf) (4 pages + appendix) and
 [`reports/factsheet.pdf`](reports/factsheet.pdf) (1 page).
 
 ## Out-of-sample result (01/2010 to 04/2024, net of costs)
 
-|                     | Strategy | Long WTI 1x |
+|                     | Strategy | Long WTI 1× |
 |---------------------|---------:|------------:|
 | Sharpe ratio        |     0.42 |        0.03 |
-| CAGR (total return) |    10.1% |       −5.6% |
+| CAGR (total return) |    10.0% |       −5.6% |
 | Volatility          |      36% |         40% |
 | Maximum drawdown    |     −54% |        −94% |
 
-The configuration was chosen on 1985–2009; the strategy parameters have not changed since
-commit `b8eb287` (later commits add only statistics and reporting). The result is positive in every subperiod and
-robustness variant but not statistically conclusive (90% bootstrap interval of the
-Sharpe ratio 0.02 to 0.86). See the report for the full discussion.
+The configuration was chosen on 1985–2009; no strategy parameter has changed since
+commit `b8eb287` (later commits add statistics and reporting and remove one spurious roll on
+the last data day, 3 April 2024, which moved the CAGR from 10.1% to 10.0%). The result is
+positive in every subperiod and robustness variant but not statistically conclusive (90%
+bootstrap interval of the Sharpe ratio 0.02 to 0.85). See the report for the full discussion.
 
 ## Method in brief
 
@@ -41,15 +42,16 @@ Sharpe ratio 0.02 to 0.86). See the report for the full discussion.
   bootstrap and Holm-adjusted inference out of sample; 15 one-at-a-time robustness variants
   of the strategy and 5 of the VAR signal.
 - **Hygiene:** one-day execution lag, tick-based costs on trades and rolls, point-in-time
-  inventory releases, expanding-window estimation, tests that shock future data and check
-  that no earlier decision changes.
+  inventory releases, expanding-window estimation, an end-to-end test that perturbs all data
+  published after a cut-off date and checks that no earlier position changes; cost break-even,
+  placebo signals and rebalancing-weekday checks.
 
 ## Reproduce
 
 Python 3.10 or newer.
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev]"             # editable install; or pin: pip install -r requirements-lock.txt -e .
 python scripts/download_data.py   # only needed to refresh data/raw (standard library only)
 python -m wti.analysis            # models and backtests, about one minute
 python -m wti.report              # tables, figures, reports/tables/numbers.tex
@@ -59,7 +61,10 @@ cd reports && latexmk -pdf report.tex factsheet.tex
 
 or `make all`. The raw files in `data/raw/` are the snapshot used for the report; their
 SHA-256 checksums in `MANIFEST.json` are verified on every run. Every number quoted in the
-report text is a macro in `reports/tables/numbers.tex`, written by `wti.report`.
+report text is a macro in `reports/tables/numbers.tex`, and every further number on the
+factsheet one in `reports/tables/fs_numbers.tex`, both written by `wti.report`. Figures use
+the Inter font if it is installed (otherwise Helvetica, Arial or DejaVu Sans), so rebuilt figure PDFs
+match the committed ones only on a machine with Inter; tables and numbers do not depend on it.
 
 ## Layout
 
@@ -67,7 +72,9 @@ report text is a macro in `reports/tables/numbers.tex`, written by `wti.report`.
 config/strategy.yaml     frozen parameters, with the reason for each choice
 data/raw/                downloaded files and MANIFEST.json
 scripts/download_data.py data download
+output/                  results.pkl and headline.json written by wti.analysis
 src/wti/
+  paths.py               repository paths
   data.py                file readers, checksum verification
   futures.py             expiry calendar, roll validation, rolled returns, slope
   features.py            weekly decision dates, inventory input, release alignment

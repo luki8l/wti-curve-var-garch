@@ -12,8 +12,9 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
-from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
 from statsmodels.tsa.api import VAR
+from statsmodels.tsa.stattools import adfuller, kpss
 
 
 def design(Y: np.ndarray, p: int) -> tuple[np.ndarray, np.ndarray]:
@@ -97,7 +98,9 @@ def wild_bootstrap_irf(
     """Recursive-design wild bootstrap (Rademacher) for IRF bands.
 
     Residuals of oil-market VARs are conditionally heteroskedastic (GARCH effects),
-    which the usual iid residual bootstrap ignores. Returns draws [n, h, var, shock].
+    which the usual iid residual bootstrap ignores. Not valid for impact responses: it
+    leaves the residual covariance unchanged, so their bands collapse (see
+    block_bootstrap_irf, used for the report). Returns draws [n, h, var, shock].
     """
     rng = np.random.default_rng(seed)
     Y = panel.to_numpy()
@@ -171,8 +174,6 @@ def bootstrap_irf(panel: pd.DataFrame, p: int, horizon: int, kind: str, method: 
 
 def unit_root_tests(panel: pd.DataFrame) -> pd.DataFrame:
     """ADF (lag length by BIC, constant) and KPSS (level, Hobijn et al. bandwidth) per variable."""
-    from statsmodels.tsa.stattools import adfuller, kpss
-
     rows = {}
     for name in panel.columns:
         x = panel[name].dropna()
@@ -243,8 +244,10 @@ def diagnostics(panel: pd.DataFrame, p: int, lags: int = 12) -> dict:
     ljung_box = {
         f"lb12_p_{c}": float(acorr_ljungbox(res.resid[c], lags=[lags]).lb_pvalue.iloc[0]) for c in panel.columns
     }
+    arch_lm = {f"archlm4_p_{c}": float(het_arch(res.resid[c], nlags=4)[1]) for c in panel.columns}
     return {
         **ljung_box,
+        **arch_lm,
         "stable": bool(res.is_stable()),
         "min_root_modulus": float(roots.min()),
         "portmanteau_stat": float(whiteness.test_statistic),

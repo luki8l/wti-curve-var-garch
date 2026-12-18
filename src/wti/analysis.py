@@ -17,7 +17,7 @@ import yaml
 from statsmodels.stats.diagnostic import acorr_ljungbox
 
 from wti import evaluation, garch, metrics, stylized, varmodel
-from wti.backtest import Costs, daily_frame, simulate
+from wti.backtest import Costs, daily_frame, simulate, vol_scale
 from wti.data import load_curve, load_optional, load_stocks, load_tbill, verify_manifest
 from wti.features import abnormal_inventory_change, decision_dates, weekly_panel
 from wti.futures import clean_curve, roll_diagnostics, roll_yield, rolled_returns
@@ -92,11 +92,11 @@ def volatility(inp: Inputs, cfg: dict) -> dict:
     # residual diagnostics of the selected model on the design sample
     chosen = garch.fit(y.loc[:is_end], gcfg["spec"])
     z = chosen.std_resid.dropna()
-    beta = float(chosen.params["beta[1]"])
+    persistence = float(specs.at[gcfg["spec"], "persistence"])  # beta for EGARCH, alpha + beta (+ gamma/2) else
     diagnostics = {
         "lb10_p_z": float(acorr_ljungbox(z, lags=[10]).lb_pvalue.iloc[0]),
         "lb10_p_z2": float(acorr_ljungbox(z**2, lags=[10]).lb_pvalue.iloc[0]),
-        "half_life_days": float(np.log(0.5) / np.log(beta)),
+        "half_life_days": float(np.log(0.5) / np.log(persistence)),
     }
     main = garch.walk_forward(y, gcfg["spec"], gcfg["start"], gcfg["refit_every"], horizon=1)
     normal = garch.walk_forward(y, "GARCH-N", gcfg["start"], gcfg["refit_every"], horizon=1)
@@ -178,11 +178,15 @@ def var_analysis(inp: Inputs, cfg: dict, horizon: int = 12, draws: int = 999) ->
         "cholesky": varmodel.irf(B, sigma, p, horizon, "cholesky"),
         "generalized": varmodel.irf(B, sigma, p, horizon, "generalized"),
     }
-    method, block = vcfg.get("bootstrap", "wild"), vcfg.get("block_length", 13)
+    method, block = vcfg.get("bootstrap", "block"), vcfg.get("block_length", 13)
     boot = {k: varmodel.bootstrap_irf(panel_is, p, horizon, k, method, draws=draws, block=block, seed=7) for k in point}
     forecast = varmodel.walk_forward(inp.panel, p, vcfg["start"], vcfg["window"])
+    # lag-order check for H1: slope response to an inventory shock in a VAR(8) (AIC's choice), 90% bands
+    boot8 = varmodel.bootstrap_irf(panel_is, 8, horizon, "cholesky", method, draws=499, block=block, seed=7)
+    hi8 = np.quantile(boot8[:, :, 1, 0], 0.95, axis=0)
+    sig8 = int(np.argmax(hi8 >= 0)) - 1 if (hi8 >= 0).any() else horizon  # last week with the band below zero
     order_fits = {}
-    for lags in (1, 2, 4, 8):
+    for lags in (1, 2, 3, 4, 8):
         d = varmodel.diagnostics(panel_is, lags)
         order_fits[lags] = {k: d[k] for k in ("lb12_p_inv", "lb12_p_slope", "lb12_p_r", "portmanteau_pvalue")}
     nxt = panel_is["r"].shift(-1)
@@ -206,6 +210,7 @@ def var_analysis(inp: Inputs, cfg: dict, horizon: int = 12, draws: int = 999) ->
         "slope_sd": float(panel_is["slope"].std()),
         "bootstrap": {"method": method, "block_length": block, "draws": draws},
         "order_fits": pd.DataFrame(order_fits).T,
+        "irf8_slope_inv_sig_weeks": sig8,
         "passthrough": varmodel.lag_sum_test(panel_is, p, "r", "slope", 1 / 52),
         "regimes": pd.DataFrame(regimes).T,
         "order": order,
@@ -379,7 +384,7 @@ def robustness(inp: Inputs, cfg: dict, vol: dict, var_res: dict) -> pd.DataFrame
     )
     record("Volatility model", "GARCH(1,1)-normal", run(sigma=np.sqrt(normal["h1"]) / 100.0 * np.sqrt(252)))
     for lag in (0, 2):
-        record("Execution lag", f"{lag} days", run(lag=lag))
+        record("Execution lag", "0 days (bound)" if lag == 0 else f"{lag} days", run(lag=lag))
     for ticks in (0.0, 3.0, 5.0):
         record(
             "Slippage",
@@ -399,14 +404,107 @@ def robustness(inp: Inputs, cfg: dict, vol: dict, var_res: dict) -> pd.DataFrame
     return pd.DataFrame(rows)
 
 
+def cost_breakeven(bts: dict[str, pd.DataFrame], daily: pd.DataFrame, cfg: dict) -> dict:
+    """Slippage per side (ticks) at which the out-of-sample Sharpe ratio falls to zero and to the benchmark's.
+
+    Positions do not depend on costs, so excess returns are recomputed from gross returns and turnover.
+    """
+    from scipy.optimize import brentq
+
+    ecfg, oos = cfg["execution"], cfg["periods"]["oos"]
+    tick, comm = 0.01, ecfg["commission_per_bbl"]
+
+    def sharpe_at(ticks: float, name: str = MAIN) -> float:
+        bt = period(bts[name], oos)
+        return metrics.sharpe(bt["gross"] - bt["turnover"] * (tick * ticks + comm) / daily["price"].reindex(bt.index))
+
+    bench = sharpe_at(ecfg["slippage_ticks"], "benchmark")
+    zero = brentq(sharpe_at, 0.0, 1000.0)
+    bt = period(bts[MAIN], oos)
+    weight = bt["turnover"] / bt["turnover"].sum()
+    return {
+        "ticks_zero": float(zero),
+        "ticks_bench": float(brentq(lambda k: sharpe_at(k) - bench, 0.0, 1000.0)),
+        "bp_zero": float((weight * (tick * zero + comm) / daily["price"].reindex(bt.index)).sum() * 1e4),
+    }
+
+
+def rebalancing_weekdays(inp: Inputs, cfg: dict, sigma_ann: pd.Series) -> pd.DataFrame:
+    """Main strategy with weekly decisions on each weekday instead of Friday (timing luck)."""
+    scfg, ecfg = cfg["sizing"], cfg["execution"]
+    costs = Costs(ecfg["slippage_ticks"], 0.01, ecfg["commission_per_bbl"])
+    rows = {}
+    for day in ("MON", "TUE", "WED", "THU", "FRI"):
+        dates = decision_dates(inp.daily.index, f"W-{day}")
+        dates = dates[dates >= pd.Timestamp(cfg["var"]["start"])].intersection(sigma_ann.dropna().index)
+        slope = 100.0 * inp.slope_daily.reindex(dates).dropna()
+        size = vol_scale(sigma_ann.reindex(slope.index), scfg["target_vol"], scfg["max_leverage"])
+        bt = simulate(inp.daily, carry_direction(slope) * size, lag=ecfg["lag_days"], costs=costs)
+        rows[day.title()] = {
+            "sharpe_val": metrics.sharpe(period(bt, cfg["periods"]["validation"])["excess"]),
+            "sharpe_oos": metrics.sharpe(period(bt, cfg["periods"]["oos"])["excess"]),
+            "maxdd_oos": float(metrics.drawdown(period(bt, cfg["periods"]["oos"])["total"]).min()),
+        }
+    return pd.DataFrame(rows).T
+
+
+def placebo(
+    inp: Inputs, cfg: dict, sigma_ann: pd.Series, dates: pd.DatetimeIndex, draws: int = 10_000, seed: int = 2024
+) -> dict:
+    """Out-of-sample Sharpe ratios of random long/short signals that mimic the carry signal.
+
+    Each draw is a two-state Markov chain whose switching probabilities reproduce the number of long
+    and short spells of the carry signal in 2010-2024 (so the share of long weeks and the mean regime
+    length match); dates, volatility sizing, execution and costs are those of the strategy.
+    """
+    scfg, ecfg = cfg["sizing"], cfg["execution"]
+    costs = Costs(ecfg["slippage_ticks"], 0.01, ecfg["commission_per_bbl"])
+    oos = cfg["periods"]["oos"]
+    scale = vol_scale(sigma_ann.reindex(dates), scfg["target_vol"], scfg["max_leverage"])
+    direction = carry_direction(inp.panel["slope"].reindex(dates))
+
+    def oos_sharpe(d: pd.Series) -> float:
+        bt = simulate(inp.daily, d * scale, lag=ecfg["lag_days"], costs=costs)
+        return metrics.sharpe(period(bt, oos)["excess"])
+
+    mask = dates >= pd.Timestamp(oos[0]) - pd.Timedelta(days=14)  # decisions whose positions are held from 2010
+    long = (direction[mask] > 0).to_numpy()
+    spells = 1 + np.flatnonzero(np.diff(long.astype(int)) != 0).size
+    n_long_spells = int(long[0]) + int(((~long[:-1]) & long[1:]).sum())
+    p_exit_long = n_long_spells / long.sum()
+    p_exit_short = (spells - n_long_spells) / (~long).sum()
+    rng = np.random.default_rng(seed)
+    sharpes = np.empty(draws)
+    for b in range(draws):
+        state, u = rng.random() < long.mean(), rng.random(long.size)
+        path = np.empty(long.size)
+        for i in range(long.size):
+            if i and u[i] < (p_exit_long if state else p_exit_short):
+                state = not state
+            path[i] = 1.0 if state else -1.0
+        fake = direction.copy()
+        fake[mask] = path
+        sharpes[b] = oos_sharpe(fake)
+    actual = oos_sharpe(direction)
+    return {
+        "actual": actual,
+        "share_long": float(long.mean()),
+        "mean_spell_weeks": float(long.size / spells),
+        "draws": draws,
+        "median": float(np.median(sharpes)),
+        "q95": float(np.quantile(sharpes, 0.95)),
+        "p_value": float((sharpes >= actual).mean()),
+    }
+
+
 def multiple_testing(bts: dict, summary: dict, robust: pd.DataFrame, cfg: dict) -> dict:
     """Deflated Sharpe for the selection on validation, Holm-adjusted p-values out of sample."""
     candidates = [n for n in NAMES if n != "benchmark"]
+    # every distinct configuration evaluated on validation: the six candidates (the benchmark is one of them)
+    # and the robustness variants; the "Frozen" rows repeat a candidate and are not counted twice
+    variants = robust[(robust["group"] != "Baseline") & ~robust["variant"].str.startswith("Frozen")]
     trials = np.concatenate(
-        [
-            summary["validation"].loc[candidates, "sharpe"].to_numpy(),
-            robust.loc[robust["group"] != "Baseline", "sharpe_val"].to_numpy(),
-        ]
+        [summary["validation"].loc[list(NAMES), "sharpe"].to_numpy(), variants["sharpe_val"].to_numpy()]
     )
     val = period(bts[MAIN], cfg["periods"]["validation"])["excess"]
     pvals = {n: 1.0 - metrics.probabilistic_sharpe(period(bts[n], cfg["periods"]["oos"])["excess"]) for n in candidates}
@@ -423,6 +521,11 @@ def multiple_testing(bts: dict, summary: dict, robust: pd.DataFrame, cfg: dict) 
         "holm_oos": holm,
         "bootstrap_oos": metrics.bootstrap_sharpe(oos_main, oos_bench),
     }
+
+
+def bts_dates(rhat: pd.Series, sigma_ann: pd.Series, panel: pd.DataFrame) -> pd.DatetimeIndex:
+    """Weekly decision dates shared by all candidates (as in strategies.targets)."""
+    return rhat.index.intersection(sigma_ann.dropna().index).intersection(panel.index)
 
 
 def subperiods(bts: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -452,6 +555,7 @@ def main() -> None:
     summary = summarise(bts, cfg)
     risk = value_at_risk(inp, cfg, vol, {"benchmark": bts["benchmark"]["pos"], MAIN: bts[MAIN]["pos"]})
     robust = robustness(inp, cfg, vol, var_res)
+    uncapped = run_strategies(inp, cfg, var_res["forecast"], vol["sigma_ann"], max_leverage=np.inf)
     print("robustness done")
     results = {
         "cfg": cfg,
@@ -467,6 +571,13 @@ def main() -> None:
         "crash_share": crash_share(bts, cfg),
         "subperiods": subperiods(bts),
         "robustness": robust,
+        "checks": {
+            "breakeven": cost_breakeven(bts, inp.daily, cfg),
+            "weekdays": rebalancing_weekdays(inp, cfg, vol["sigma_ann"]),
+            "placebo": placebo(inp, cfg, vol["sigma_ann"], bts_dates(var_res["forecast"], vol["sigma_ann"], inp.panel)),
+            # returns and costs scale with exposure, so without the cap the target cannot change the Sharpe ratio
+            "uncapped_sharpe_oos": metrics.sharpe(period(uncapped[MAIN], cfg["periods"]["oos"])["excess"]),
+        },
         "multiple_testing": multiple_testing(bts, summary, robust, cfg),
     }
     with open(OUTPUT / "results.pkl", "wb") as handle:

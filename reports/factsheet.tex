@@ -1,85 +1,159 @@
-\documentclass[9pt,a4paper]{extarticle}
-\usepackage[a4paper,left=1.5cm,right=1.5cm,top=1.3cm,bottom=1.3cm]{geometry}
+\documentclass[8pt,a4paper]{extarticle}
+\usepackage[a4paper,left=12mm,right=12mm,top=10mm,bottom=9mm]{geometry}
 \input{preamble.tex}
+% every number below is a macro: \N... from tables/numbers.tex (shared with the report),
+% \NFs... from tables/fs_numbers.tex (factsheet only); both are written by python -m wti.report
+\input{tables/fs_numbers.tex}
+\renewcommand{\familydefault}{\sfdefault}
 \pagestyle{empty}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{3pt}
-\setlist{nosep,leftmargin=1.0em,label=\textcolor{accent}{\textbullet}}
-\newcommand{\head}[1]{\par\vspace{5pt}{\sffamily\bfseries\small\color{accent}#1}\par\vspace{1pt}{\color{rulegrey}\hrule}\vspace{3pt}}
+\setlength{\parskip}{0pt}
+\definecolor{tile}{HTML}{EAF0F8}
+\setlist{nosep,leftmargin=0.8em,label=\textcolor{accent}{\textbullet}}
+\newcommand{\head}[1]{\par\vspace{5pt}{\bfseries\color{accent}#1}\par\vspace{1.5pt}{\color{rulegrey}\hrule}\vspace{2.5pt}}
+\newcommand{\x}{\ensuremath{\times}}
+\newcommand{\note}[1]{\par\vspace{1.5pt}{\footnotesize\color{muted}#1}\par}
+% KPI tile: label, value, comparison line
+\newlength{\kpiw}% set after \begin{document}, when geometry has fixed \linewidth
+\newcommand{\kpi}[3]{{\setlength{\fboxsep}{0pt}\colorbox{tile}{\parbox[c][13mm][c]{\kpiw}{\centering
+  {\footnotesize\color{muted}#1}\\[2.5pt]{\Large\bfseries\color{accent}#2}\\[2.5pt]{\footnotesize\color{muted}#3}}}}}
+% two-column fact list: muted label, ragged value
+\newenvironment{facts}{\par\setlength{\tabcolsep}{0pt}\renewcommand{\arraystretch}{1.08}%
+  \tabularx{\linewidth}{@{}>{\leavevmode\color{muted}}p{16mm}>{\raggedright\arraybackslash}X@{}}}{\endtabularx\par}
+% label-value list with right-aligned values
+\newenvironment{values}{\par\setlength{\tabcolsep}{0pt}\renewcommand{\arraystretch}{1.08}%
+  \begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}r@{}}}{\end{tabular*}\par}
 
 \begin{document}
+\setlength{\kpiw}{\dimexpr(\linewidth-10mm)/6\relax}
 
-\noindent\colorbox{accent}{\begin{minipage}{\dimexpr\linewidth-2\fboxsep}
-\vspace{4pt}
-{\sffamily\bfseries\Large\color{white} WTI Curve Carry, volatility-targeted}\hfill{\sffamily\small\color{white} Factsheet}\\[2pt]
-{\sffamily\small\color{white} \ProjectTitle: \ProjectSubtitle{} \textbullet{} \TeamName}
-\vspace{3pt}
-\end{minipage}}
+% ------------------------------------------------------------------ header band
+\noindent{\setlength{\fboxsep}{0pt}\colorbox{accent}{\parbox{\linewidth}{\vspace{2.6mm}%
+\hspace*{2.5mm}{\color{white}\bfseries\LARGE WTI Curve Carry, volatility-targeted}\hfill
+{\color{white}\bfseries\normalsize Factsheet \textbullet{} \NFsAsOf}\hspace*{2.5mm}\\[2.2mm]
+\hspace*{2.5mm}{\color{white}\small \ProjectTitle: \ProjectSubtitle{} \textbullet{} \TeamName}\hfill
+{\color{white}\small USD \textbullet{} net of costs \textbullet{} all figures out-of-sample, \NFsOosStart--\NFsOosEnd}\hspace*{2.5mm}%
+\vspace{2.2mm}}}}
 
-\vspace{4pt}
+\vspace{2mm}
+% ------------------------------------------------------------------ KPI strip
 \noindent
-\begin{minipage}[t]{0.35\linewidth}
-\head{Strategy}
-\textbf{Objective:} earn the roll yield of WTI crude oil futures with a constant ex-ante risk budget.
-\textbf{Edge:} the futures curve reflects inventories. Backwardation (scarce stocks) pays the holder of a long position as it rolls; contango (abundant stocks) charges it. The strategy takes the side that earns the roll.
+\kpi{Index (\NFsBaseDate{} = 100)}{\NFsIndexMain}{benchmark \NFsIndexBench}\hfill
+\kpi{CAGR since \NFsOosStart}{\NFsCagrMain}{benchmark \NFsCagrBench}\hfill
+\kpi{Sharpe ratio}{\NFsSharpeMain}{benchmark \NFsSharpeBench}\hfill
+\kpi{Volatility p.a.}{\NFsVolMain}{benchmark \NFsVolBench}\hfill
+\kpi{Maximum drawdown}{\NFsMddMain}{benchmark \NFsMddBench}\hfill
+\kpi{Position, \NFsAsOfShort}{\NFsPosition{} \NFsPosLev\x}{held since \NFsPosSince}
 
-\head{Universe and rules}
-\begin{itemize}
-\item NYMEX WTI futures (CL), second contract, rolled at each front-month expiry; never held into delivery.
-\item Signal: slope $6\ln(\mathrm{C2}/\mathrm{C4})$. Long if positive (backwardation), short if negative (contango).
-\item Sizing: target \NTargetVol{} annualised volatility with a one-day EGARCH(1,1)-$t$ forecast; cap \NMaxLev$\times$ capital.
-\item Rebalancing: weekly at the last close of the week, executed at the next settlement.
-\item Costs: 1 tick slippage + 0.0025 USD/bbl fees per side, rolls on both legs.
-\item Collateral in 3-month T-bills. No other leverage, no options.
-\end{itemize}
+\vspace{1mm}
+\noindent
+% ------------------------------------------------------------------ left column
+\begin{minipage}[t]{0.335\linewidth}\raggedright
+\head{Strategy in brief}
+\textbf{Objective:} earn the roll yield of WTI crude oil futures at a constant \NTargetVol{} risk budget.
+\textbf{Edge:} the futures curve reflects inventories. In backwardation (scarce stocks) a long position gains as it rolls, in contango (abundant stocks) it loses; the strategy takes the side that earns the roll.
 
-\head{Benchmark and sample}
-\begin{itemize}
-\item Benchmark: long 1$\times$ the same rolled contract, same costs.
-\item Design 1985--2009; strategy chosen on validation 1996--2009.
-\item \textbf{Out-of-sample: 01/2010--04/2024}, strategy parameters unchanged since commit \texttt{\NFreezeCommit}. All figures on this page are out-of-sample.
-\item Data: EIA (NYMEX settlements, weekly stocks), FRED (T-bills). EIA stopped publishing futures prices after 5 April 2024.
-\end{itemize}
+\head{Universe, rules and sample}
+\begin{facts}
+Universe & NYMEX WTI futures (CL), 2nd contract, rolled at front-month expiry \\
+Signal & Curve slope 6\,ln(C2/C4): long if \textgreater{}\,0 (backwardation), short if \textless{}\,0 (contango) \\
+Sizing & \NTargetVol{} target volatility, one-day EGARCH(1,1)-\textit{t} forecast \\
+Leverage & Capped at \NMaxLev\x{} capital; average \NFsGrossMain\x, at the cap on \NFsAtCap{} of days \\
+Rebalancing & Weekly; traded at the next day's settlement \\
+Costs & \NFsTicks{} slippage + \NFsFee{} USD/bbl fees per side; rolls on both legs \\
+Benchmark & Long 1\x{} the same rolled contract, same costs \\
+Index & \NFsBaseDate{} = 100; collateral in T-bills \\
+Sample & Design \NFsDesign; parameters unchanged since commit \texttt{\NFreezeCommit}; \textbf{out-of-sample \NFsOosStart--\NFsOosEnd} \\
+Selection & Chosen among \NFsCandidates{} candidates on validation \NFsValid \\
+Data & EIA (NYMEX settlements, weekly stocks), FRED (T-bills); EIA prices end \NFsAsOfShort \\
+\end{facts}
 
-\head{Statistical caveats}
-\begin{itemize}
-\item Sharpe ratio \NOosSharpeMain, 90\% bootstrap interval [\NBootLo, \NBootHi].
-\item Gain over the benchmark not significant (difference \NBootDiff, interval [\NBootDiffLo, \NBootDiffHi]).
-\item Positive in 2010--14 (\NSubOne), 2015--19 (\NSubTwo), 2020--24 (\NSubThree) and in all \NRobN{} robustness variants (\NRobMin{} to \NRobMax).
-\end{itemize}
+\head{Prices and position, \NFsAsOf}
+\begin{values}
+WTI front contract (C1) & \NFsCOne{} USD/bbl \\
+WTI 2nd contract (C2, held) & \NFsCTwo{} USD/bbl \\
+WTI 4th contract (C4) & \NFsCFour{} USD/bbl \\
+C2, 52-week range & \NFsCTwoLo{} -- \NFsCTwoHi \\
+Curve slope (roll yield) & \NFsSlope{} p.a. \\
+Curve in \NFsCurve{} since & \NFsCurveSince \\
+Position (exposure / capital) & \NFsPosition{} \NFsPosLev\x \\
+Position held since & \NFsPosSince \\
+Strategy index, 52-week range & \NFsIndexLo{} -- \NFsIndexHi \\
+Benchmark index & \NFsIndexBench \\
+\end{values}
 
-\head{Key risks}
-\begin{itemize}
-\item Price rallies while the curve is in contango (losses in 2009, 2016).
-\item Most outperformance came in contango crashes (2014--16: \NStressOpec; Jan--Apr 2020: \NStressCovid).
-\item Leverage up to \NMaxLev$\times$ in calm markets; weekly rebalancing leaves gap risk.
-\end{itemize}
+\head{Oil-market stress (excess return)}
+{\setlength{\tabcolsep}{0pt}\renewcommand{\arraystretch}{1.08}%
+\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}rr@{}}
+\toprule
+Episode & Strategy & Benchmark \\
+\midrule
+OPEC price war 2014--16 & \NFsStressOpecMain & \NFsStressOpecBench \\
+COVID, Jan--Apr 2020 & \NFsStressCovidMain & \NFsStressCovidBench \\
+Russia--Ukraine 2022 & \NFsStressRussiaMain & \NFsStressRussiaBench \\
+\bottomrule
+\end{tabular*}}
 
-\head{Implementation}
+\head{Robustness (Sharpe ratio, out-of-sample)}
+\begin{values}
+2010--14 / 2015--19 / 2020--24 & \NSubOne{} / \NSubTwo{} / \NSubThree \\
+\NRobN{} one-at-a-time variants & \NRobMin{} to \NRobMax \\
+5 ticks slippage per side & \NRobFiveTicks \\
+90\% bootstrap interval & [\NBootLo, \NBootHi] \\
+Gain over benchmark, 90\% int. & \NBootDiff{} [\NBootDiffLo, \NBootDiffHi] \\
+\end{values}
+
+\head{Risks and caveats}
 \begin{itemize}
-\item WTI futures traded 983{,}000 contracts a day on average in 2024 (CME Group). 100 million USD at 2$\times$ is about 0.3\% of that volume.
-\item Execution with trade-at-settlement orders; turnover \NOosTurnMain$\times$ capital p.a., mostly rolls; cost drag \NOosCostMain{} p.a.
+\item Not statistically conclusive: the gain over the benchmark is not significant, and most of the outperformance came in a few contango crashes.
+\item Loses when prices rally in contango (2009, 2016, early 2019); weekly rebalancing leaves gap risk; up to \NMaxLev\x{} leverage.
+\item Liquid: 100m USD at 2\x{} is about 0.3\% of daily WTI volume; turnover \NOosTurnMain\x{} p.a., cost drag \NOosCostMain{} p.a.
 \end{itemize}
 \end{minipage}\hfill
-\begin{minipage}[t]{0.62\linewidth}
-\head{Cumulative total return, out-of-sample}
+% ------------------------------------------------------------------ right column
+\begin{minipage}[t]{0.635\linewidth}
+\head{Cumulative total return vs benchmark (index, \NFsBaseDate{} = 100) and drawdown}
 \includegraphics[width=\linewidth]{figures/fs_cumulative.pdf}
 
-\head{Risk and performance, 01/2010--04/2024}
-{\small\setlength{\tabcolsep}{6pt}\centering\input{tables/fs_metrics.tex}\par}
+\head{Performance (\%), periods ending \NFsAsOf}
+{\small\setlength{\tabcolsep}{0pt}\renewcommand{\arraystretch}{1.08}%
+\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}rrrrrrrr@{}}
+\toprule
+ & 1M & 3M & YTD & 1Y & 3Y p.a. & 5Y p.a. & 10Y p.a. & Since \NFsOosStart{} p.a. \\
+\midrule
+\textbf{Strategy} & \NFsPerfMainOneM & \NFsPerfMainThreeM & \NFsPerfMainYtd & \NFsPerfMainOneY & \NFsPerfMainThreeY & \NFsPerfMainFiveY & \NFsPerfMainTenY & \textbf{\NFsPerfMainIncep} \\
+Benchmark & \NFsPerfBenchOneM & \NFsPerfBenchThreeM & \NFsPerfBenchYtd & \NFsPerfBenchOneY & \NFsPerfBenchThreeY & \NFsPerfBenchFiveY & \NFsPerfBenchTenY & \NFsPerfBenchIncep \\
+\bottomrule
+\end{tabular*}}
+\note{Total returns after costs, incl.\ T-bill interest on collateral, from the close on or before the same date of the start month (YTD: from 31 Dec); 3Y and longer annualised.}
 
-{\scriptsize\color{muted} After trading costs. Sharpe, volatility, VaR, ES: daily excess returns over T-bills. CAGR, drawdown: total returns incl.\ T-bill interest. Beta, alpha: regression on benchmark excess returns. EGARCH-$t$ 99\% VaR breaches: \NVarHitMain{} (Kupiec $p$ \NVarKupMain).}
+\head{Risk and return, \NFsOosStart--\NFsOosEnd}
+{\small\setlength{\tabcolsep}{0pt}\renewcommand{\arraystretch}{1.08}%
+\begin{tabular*}{\linewidth}{@{}l@{\extracolsep{\fill}}rr@{\hspace{5mm}}lrr@{}}
+\toprule
+ & Strategy & Bench. & & Strategy & Bench. \\
+\midrule
+CAGR & \NFsCagrMain & \NFsCagrBench & Skew / excess kurt. & \NFsSkewMain{} / \NFsKurtMain & \NFsSkewBench{} / \NFsKurtBench \\
+Volatility p.a. & \NFsVolMain & \NFsVolBench & 1-day VaR / ES 99\% & \NFsVarMain{} / \NFsEsMain & \NFsVarBench{} / \NFsEsBench \\
+Sharpe ratio & \NFsSharpeMain & \NFsSharpeBench & Weekly hit rate & \NFsHitMain & \NFsHitBench \\
+Maximum drawdown & \NFsMddMain & \NFsMddBench & Avg.\ weekly win / loss & \NFsWinMain{} / \NFsLossMain & \NFsWinBench{} / \NFsLossBench \\
+Calmar ratio & \NFsCalmarMain & \NFsCalmarBench & Turnover p.a. & \NFsTurnMain\x & \NFsTurnBench\x \\
+Beta / alpha p.a. & \NFsBetaMain{} / \NFsAlphaMain & 1.00 / -- & Cost drag p.a. & \NFsCostMain & \NFsCostBench \\
+Time long / net exp. & \NFsLongMain{} / \NFsNetMain & \NFsLongBench{} / 1.00 & \quad of which slippage & \NFsSlipMain & \NFsSlipBench \\
+\bottomrule
+\end{tabular*}}
+\note{Sharpe ratio, volatility, skewness, kurtosis, VaR and ES: daily excess returns over T-bills; CAGR and drawdown: total returns. Beta, alpha: regression on benchmark excess returns. Turnover: traded notional incl.\ rolls, in multiples of capital; cost drag: slippage plus fees. EGARCH-\textit{t} 99\% VaR breaches: \NVarHitMain{} of days (Kupiec \textit{p} \NVarKupMain).}
 
-\head{Calendar-year total return (2024: January--April)}
+\head{Calendar-year total return (2024: to \NFsAsOfShort)}
 \includegraphics[width=\linewidth]{figures/fs_annual.pdf}
 
-\head{Monthly total return of the strategy, \%}
+\head{Monthly and calendar-year total return of the strategy (\%; 2024: to \NFsAsOfShort)}
 \includegraphics[width=\linewidth]{figures/fs_heatmap.pdf}
 \end{minipage}
 
 \vfill
 \noindent{\color{rulegrey}\hrule}
-\vspace{3pt}
-{\scriptsize\color{muted}\textbf{Disclaimer.} Educational project for the Econometrics course of the MSc Innovative Finance, University of Liechtenstein. Not investment advice and not an offer of any financial product. Results are a historical simulation: they assume execution at daily settlement prices, the stated costs and no market impact, and they depend on modelling choices described in the report. Futures trading with leverage can lose more than the capital committed. Past and simulated performance are no guide to future results.}
+\vspace{2.5pt}
+{\footnotesize\color{muted}\textbf{Disclaimer.} Educational project for the Econometrics course of the MSc Innovative Finance, University of Liechtenstein (\TeamName: \TeamMembers). Not investment advice and not an offer of any financial product. Results are a historical simulation: they assume execution at daily settlement prices, the stated costs and no market impact, and they depend on modelling choices described in the report. Futures trading with leverage can lose more than the capital committed. Past and simulated performance are no guide to future results.\par}
 
 \end{document}

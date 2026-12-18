@@ -13,11 +13,11 @@ import pandas as pd
 from wti.backtest import vol_scale
 
 NAMES = {
-    "benchmark": "Long WTI, 1x (benchmark)",
+    "benchmark": "Long WTI, 1\u00d7 (benchmark)",
     "long_vol": "Long WTI, vol-targeted",
-    "var": "VAR signal, 1x",
+    "var": "VAR signal, 1\u00d7",
     "var_vol": "VAR signal, vol-targeted",
-    "carry": "Carry signal, 1x",
+    "carry": "Carry signal, 1\u00d7",
     "carry_vol": "Carry signal, vol-targeted",
 }
 MAIN = "carry_vol"
