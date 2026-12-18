@@ -238,8 +238,8 @@ The strategy is plausible but unproven: one market, one signal, and most of its 
 \end{figure}
 
 \subsection*{E\quad Reproducibility}
-\begin{small}
-All results are produced by the code at \url{https://github.com/luki8l/wti-curve-var-garch}. AI assistants were used for coding and drafting, as the course permits; the team specified the design and checked the results. \texttt{python scripts/download\_data.py} stores the raw files; \texttt{python~-m~wti.analysis} runs the models and backtests; \texttt{python~-m~wti.report} writes every table, figure and estimate quoted in the text (\texttt{reports/tables/numbers.tex}); \texttt{pytest} runs the tests, including the look-ahead checks. The ADF tests (lag length by BIC) and KPSS tests (bandwidth by \citealp{hobijn2004}) in Section~3 are computed in the same pipeline on the weekly panel.
+\begin{small}\sloppy
+All results are produced by the code at \url{https://github.com/luki8l/wti-curve-var-garch}.\\ \texttt{python scripts/download\_data.py} stores the raw files; \texttt{python~-m~wti.analysis} runs the models and backtests; \texttt{python~-m~wti.report} writes every table, figure and estimate quoted in the text (\texttt{reports/tables/numbers.tex}); \texttt{pytest} runs the tests, including the look-ahead checks. The ADF tests (lag length by BIC) and KPSS tests (bandwidth by \citealp{hobijn2004}) in Section~3 are computed in the same pipeline on the weekly panel.\par
 \end{small}
 
 \end{document}
