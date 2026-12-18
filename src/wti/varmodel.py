@@ -117,6 +117,81 @@ def wild_bootstrap_irf(
     return out
 
 
+def block_bootstrap_irf(
+    panel: pd.DataFrame,
+    p: int,
+    horizon: int,
+    kind: str = "cholesky",
+    draws: int = 999,
+    block: int = 13,
+    seed: int = 0,
+) -> np.ndarray:
+    """Residual-based moving-block bootstrap for IRF bands (Brueggemann, Jentsch and Trenkler 2016).
+
+    The wild bootstrap multiplies each residual vector by +/-1, so the bootstrap residual
+    covariance equals the sample one and impact responses (which depend on Sigma) get
+    bands that are far too narrow. Resampling blocks of consecutive residual vectors keeps
+    their conditional heteroskedasticity and is valid for Sigma-dependent statistics.
+    Blocks are centred by position within the block. Returns draws [n, h, var, shock].
+    """
+    rng = np.random.default_rng(seed)
+    Y = panel.to_numpy()
+    B, _ = ols(Y, p)
+    X, target = design(Y, p)
+    resid = target - X @ B
+    T, k = resid.shape
+    if not 1 <= block <= T:
+        raise ValueError("block length must lie between 1 and the number of residuals")
+    starts = T - block + 1
+    n_blocks = -(-T // block)
+    centre = np.stack([resid[s : s + starts].mean(axis=0) for s in range(block)])
+    out = np.empty((draws, horizon + 1, k, k))
+    for d in range(draws):
+        first = rng.integers(0, starts, size=n_blocks)
+        idx = (first[:, None] + np.arange(block)[None, :]).ravel()[:T]
+        ustar = resid[idx] - np.tile(centre, (n_blocks, 1))[:T]
+        Ystar = Y.copy()
+        for t in range(p, len(Y)):
+            x = np.concatenate([[1.0], *[Ystar[t - i] for i in range(1, p + 1)]])
+            Ystar[t] = x @ B + ustar[t - p]
+        Bs, Ss = ols(Ystar, p)
+        out[d] = irf(Bs, Ss, p, horizon, kind)
+    return out
+
+
+def bootstrap_irf(panel: pd.DataFrame, p: int, horizon: int, kind: str, method: str, **kwargs) -> np.ndarray:
+    """Dispatch to the configured IRF bootstrap ('block' or 'wild')."""
+    if method == "block":
+        return block_bootstrap_irf(panel, p, horizon, kind, **kwargs)
+    if method == "wild":
+        kwargs.pop("block", None)
+        return wild_bootstrap_irf(panel, p, horizon, kind, **kwargs)
+    raise ValueError(method)
+
+
+def unit_root_tests(panel: pd.DataFrame) -> pd.DataFrame:
+    """ADF (lag length by BIC, constant) and KPSS (level, Hobijn et al. bandwidth) per variable."""
+    from statsmodels.tsa.stattools import adfuller, kpss
+
+    rows = {}
+    for name in panel.columns:
+        x = panel[name].dropna()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            adf = adfuller(x, regression="c", autolag="BIC")
+            kp = kpss(x, regression="c", nlags="auto")
+        rows[name] = {
+            "adf_stat": float(adf[0]),
+            "adf_p": float(adf[1]),
+            "adf_crit1": float(adf[4]["1%"]),
+            "kpss_stat": float(kp[0]),
+            "kpss_p": float(kp[1]),
+            "kpss_crit5": float(kp[3]["5%"]),
+            "rho1": float(x.autocorr()),
+        }
+    return pd.DataFrame(rows).T
+
+
 def granger_robust(panel: pd.DataFrame, p: int, target: str = "r") -> pd.DataFrame:
     """Does each variable help predict `target`? Wald tests with HC3 standard errors."""
     names = list(panel.columns)

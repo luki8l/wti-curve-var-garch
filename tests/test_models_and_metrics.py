@@ -17,6 +17,19 @@ def test_var_ols_and_irf_match_statsmodels():
     assert np.allclose(varmodel.irf(B, sigma, 2, 10), ref.irf(10).orth_irfs)
 
 
+def test_block_bootstrap_irf_bands():
+    panel = make_panel(seed=4)
+    a = varmodel.block_bootstrap_irf(panel, 2, 8, draws=60, block=10, seed=1)
+    b = varmodel.block_bootstrap_irf(panel, 2, 8, draws=60, block=10, seed=1)
+    wild = varmodel.wild_bootstrap_irf(panel, 2, 8, draws=60, seed=1)
+    assert a.shape == (60, 9, 3, 3) and np.allclose(a, b)
+    # impact responses depend on Sigma: the wild bootstrap keeps Sigma almost fixed, the block bootstrap does not
+    assert a[:, 0, 1, 0].std() > 2 * wild[:, 0, 1, 0].std()
+    point = varmodel.irf(*varmodel.ols(panel.to_numpy(), 2), 2, 8)
+    lo, hi = np.quantile(a, [0.05, 0.95], axis=0)
+    assert (lo[0] <= point[0] + 1e-9).all() and (point[0] <= hi[0] + 1e-9).all()
+
+
 def test_costs_on_trades_and_rolls():
     idx = pd.bdate_range("2020-01-01", periods=6)
     daily = pd.DataFrame(

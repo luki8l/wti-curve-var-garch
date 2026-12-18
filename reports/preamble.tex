@@ -26,4 +26,8 @@
 \newcommand{\ProjectTitle}{Earning the Roll}
 \newcommand{\ProjectSubtitle}{A volatility-targeted carry strategy for WTI crude oil futures}
 
+% generated numbers use \textminus; inside math it must be a math minus (otherwise it prints as "=")
+\let\textminusorig\textminus
+\DeclareRobustCommand{\textminus}{\ifmmode -\else\textminusorig\fi}
+
 \input{tables/numbers.tex}

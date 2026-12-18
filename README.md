@@ -6,7 +6,8 @@ Econometrics project, MSc Innovative Finance, University of Liechtenstein.
 The strategy holds the second NYMEX WTI contract long when the futures curve is in
 backwardation and short when it is in contango, and sizes the position each week to
 35% annualised volatility with an EGARCH(1,1)-t forecast. A weekly VAR of inventories,
-curve slope and returns (with impulse responses) motivates the signal; stylized facts
+curve slope and returns (with impulse responses) documents the storage channel behind the
+signal (its return forecasts do not beat the historical mean); stylized facts
 motivate the volatility model.
 
 **Deliverables:** [`reports/report.pdf`](reports/report.pdf) (4 pages + appendix) and
@@ -21,8 +22,8 @@ motivate the volatility model.
 | Volatility          |      36% |         40% |
 | Maximum drawdown    |     −54% |        −94% |
 
-The configuration was chosen on 1985–2009 and frozen in commit `b8eb287` before the
-out-of-sample results were inspected. The result is positive in every subperiod and
+The configuration was chosen on 1985–2009; the strategy parameters have not changed since
+commit `b8eb287` (later commits add only statistics and reporting). The result is positive in every subperiod and
 robustness variant but not statistically conclusive (90% bootstrap interval of the
 Sharpe ratio 0.02 to 0.86). See the report for the full discussion.
 
@@ -34,8 +35,8 @@ Sharpe ratio 0.02 to 0.86). See the report for the full discussion.
   last-trading-day rule; returns across curve labels on roll days.
 - **Stylized facts → volatility model:** heavy tails, clustering and leverage effect lead
   to EGARCH(1,1) with Student-t errors (lowest BIC of five candidates).
-- **VAR(4) + IRFs:** inventories, slope and returns; HC3 Granger tests, recursive-design
-  wild-bootstrap bands, walk-forward forecast evaluation (OOS R², Clark–West).
+- **VAR(4) + IRFs:** inventories, slope and returns; ADF/KPSS unit-root tests, HC3 Granger tests,
+  moving-block bootstrap bands, walk-forward forecast evaluation (OOS R², Clark–West).
 - **Validation:** six candidate strategies compared on 1996–2009; deflated Sharpe ratio,
   bootstrap and Holm-adjusted inference out of sample; 15 one-at-a-time robustness variants
   of the strategy and 5 of the VAR signal.
@@ -72,7 +73,7 @@ src/wti/
   features.py            weekly decision dates, inventory input, release alignment
   stylized.py            stylized-facts statistics
   garch.py               GARCH family, walk-forward variance forecasts
-  varmodel.py            VAR, Granger tests, impulse responses, wild bootstrap
+  varmodel.py            VAR, Granger tests, impulse responses, block/wild bootstrap, unit-root tests
   evaluation.py          forecast tests, VaR backtests
   backtest.py            execution and cost model
   strategies.py          candidate strategies

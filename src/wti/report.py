@@ -189,6 +189,11 @@ def table_var(R: dict) -> None:
             f"{num(reg.at['contango', 'ann'], 1)} ({num(reg.at['contango', 't'], 1)})",
             "",
         ],
+        [
+            "\\quad Difference, backwardation $-$ contango ($t$)",
+            f"{num(reg.at['difference', 'ann'], 1)} ({num(reg.at['difference', 't'], 1)})",
+            "",
+        ],
         ["Out-of-sample $R^2$ vs prevailing mean", pct(fe.at["validation", "oos_r2"]), pct(fe.at["oos", "oos_r2"])],
         ["Clark--West $p$ (one-sided)", pval(fe.at["validation", "cw_pvalue"]), pval(fe.at["oos", "cw_pvalue"])],
         [
@@ -201,7 +206,7 @@ def table_var(R: dict) -> None:
         "@{}lrr@{}",
         [f"VAR({R['cfg']['var']['lags']}) evidence", "In-sample", "Out-of-sample"],
         rows,
-        midrules=(7,),
+        midrules=(8,),
     )
     write("tab_var.tex", body)
 
@@ -408,7 +413,7 @@ def fig_performance(R: dict) -> None:
     bts, cfg = R["backtests"], R["cfg"]
     start = pd.Timestamp(cfg["periods"]["validation"][0])
     oos0, oos1 = (pd.Timestamp(x) for x in cfg["periods"]["oos"])
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(FULL, 2.7), sharex=True, gridspec_kw={"height_ratios": [2.6, 1]})
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(FULL, 2.25), sharex=True, gridspec_kw={"height_ratios": [2.6, 1]})
     for name in ["benchmark", "long_vol", "var_vol", MAIN]:
         w = metrics.wealth(bts[name].loc[start:, "total"])
         ax.plot(
@@ -432,7 +437,7 @@ def fig_performance(R: dict) -> None:
     ax.text(
         oos0 + pd.Timedelta(days=60),
         55,
-        "Out-of-sample 2010\u20132024, frozen configuration",
+        "Out-of-sample 2010\u20132024",
         color=INK2,
         fontsize=6.5,
         va="center",
@@ -455,7 +460,7 @@ def fig_performance(R: dict) -> None:
 def fig_evidence(R: dict) -> None:
     """Stylized facts, volatility forecast and VAR impulse responses."""
     acf, vol, V = R["acf"], R["vol"], R["var"]
-    fig, axes = plt.subplots(2, 3, figsize=(FULL, 3.2))
+    fig, axes = plt.subplots(2, 3, figsize=(FULL, 2.95))
     ax = axes[0, 0]
     lags = acf.index[1:]
     ax.bar(lags, acf["r"].iloc[1:], color=GREY, width=0.8, label="$r_t$")
@@ -510,7 +515,7 @@ def fig_evidence(R: dict) -> None:
     h = np.arange(irf.shape[0])
     panels = [
         (axes[1, 0], 1, 0, False, "(d) Slope after an inventory shock", "pp p.a."),
-        (axes[1, 1], 2, 0, True, "(e) Cum. return after an inventory shock", "%"),
+        (axes[1, 1], 2, 0, True, "(e) Cum. return after inventory shock", "%"),
         (axes[1, 2], 2, 1, True, "(f) Cum. return after a slope shock", "%"),
     ]
     for ax, i, j, cum, title, unit in panels:
@@ -518,7 +523,7 @@ def fig_evidence(R: dict) -> None:
         if cum:
             point, draws = np.cumsum(point), np.cumsum(draws, axis=1)
         lo, hi = np.quantile(draws, [0.05, 0.95], axis=0)
-        ax.fill_between(h, lo, hi, color=BLUE, alpha=0.18, lw=0, label="90% wild bootstrap")
+        ax.fill_between(h, lo, hi, color=BLUE, alpha=0.18, lw=0, label=f"90% {BOOT_LABEL[V['bootstrap']['method']]}")
         ax.plot(h, point, color=BLUE, lw=1.2, marker="o", ms=2.2, label="point estimate")
         ax.axhline(0, color=INK2, lw=0.5)
         ax.set_title(title)
@@ -530,6 +535,8 @@ def fig_evidence(R: dict) -> None:
     fig.savefig(FIGURES / "fig_evidence.pdf")
     plt.close(fig)
 
+
+BOOT_LABEL = {"block": "moving-block bootstrap", "wild": "wild bootstrap"}
 
 ROBUST_LABEL = {
     "Target volatility": "Target volatility {}",
@@ -575,7 +582,7 @@ def fig_girf(R: dict) -> None:
 def fig_robustness(R: dict) -> None:
     rb = R["robustness"]
     rb = rb[rb["strategy"] == MAIN].iloc[::-1].reset_index(drop=True)
-    fig, ax = plt.subplots(figsize=(3.25, 2.55))
+    fig, ax = plt.subplots(figsize=(3.25, 2.3))
     y = np.arange(len(rb))
     ax.scatter(rb["sharpe_val"], y, s=14, facecolors="white", edgecolors=BLUE, lw=0.9, label="Validation", zorder=3)
     ax.scatter(rb["sharpe_oos"], y, s=14, color=BLUE, label="Out-of-sample", zorder=3)
@@ -739,6 +746,20 @@ def numbers(R: dict) -> None:
     main_spec = cfg["garch"]["spec"]
     risk_b, risk_m = R["risk"]["benchmark"], R["risk"][MAIN]
     st = R["stress"]
+    # bands (5%, 95%) of the configured IRF bootstrap
+    band = lambda x: np.quantile(x, [0.05, 0.95])  # noqa: E731
+    cum_ret_inv = np.cumsum(boot[:, :, 2, 0], axis=1)
+    slope_inv_lo0, slope_inv_hi0 = band(boot[:, 0, 1, 0])
+    slope_inv_lo12, slope_inv_hi12 = band(boot[:, -1, 1, 0])
+    ret_inv_lo0, ret_inv_hi0 = band(cum_ret_inv[:, 0])
+    ret_inv_lo1, ret_inv_hi1 = band(cum_ret_inv[:, 1])
+    ret_inv_lo12, ret_inv_hi12 = band(cum_ret_inv[:, -1])
+    ret_inv_excl = [h for h in range(cum_ret_inv.shape[1]) if band(cum_ret_inv[:, h])[1] < 0]
+    girf = V["irf"]["generalized"]
+    runner_up = specs["bic"].drop(main_spec).idxmin()
+    ur, reg = V["unit_root"], V["regimes"]
+    cs = R["crash_share"]
+    gd = vol["diagnostics"]
     n = {
         "NDaily": f"{len(inp['daily']):,}".replace(",", "{,}"),
         "NWeekly": f"{len(inp['panel']):,}".replace(",", "{,}"),
@@ -755,7 +776,47 @@ def numbers(R: dict) -> None:
         "GarchPersist": num(specs.at[main_spec, "persistence"], 3),
         "GarchNu": num(specs.at[main_spec, "nu"], 1),
         "GarchGammaT": num(specs.at[main_spec, "gamma_t"], 1),
-        "GarchBicGain": f"{specs.at['GJR-t', 'bic'] - specs.at[main_spec, 'bic']:.0f}",
+        "GarchBicGain": f"{specs.at[runner_up, 'bic'] - specs.at[main_spec, 'bic']:.0f}",
+        "GarchRunnerUp": runner_up.replace("-t", "-$t$"),
+        "GarchLbZ": pval(gd["lb10_p_z"]),
+        "GarchLbZsq": pval(gd["lb10_p_z2"]),
+        "GarchHalfLife": f"{gd['half_life_days']:.0f}",
+        "NIncomplete": str(inp["n_incomplete"]),
+        "AdfSlope": num(ur.at["slope", "adf_stat"]),
+        "AdfCritOne": num(ur.at["slope", "adf_crit1"]),
+        "AdfMaxOther": num(ur.loc[["inv", "r"], "adf_stat"].max(), 1),
+        "KpssSlope": num(ur.at["slope", "kpss_stat"]),
+        "KpssCritFive": num(ur.at["slope", "kpss_crit5"]),
+        "KpssMaxOther": num(ur.loc[["inv", "r"], "kpss_stat"].max()),
+        "SlopeRhoOne": num(ur.at["slope", "rho1"]),
+        "RegDiffAnn": num(reg.at["difference", "ann"], 1),
+        "RegDiffT": num(reg.at["difference", "t"], 1),
+        "RegDiffP": pval(reg.at["difference", "p"]),
+        "SlopeSdIs": num(V["slope_sd"], 1),
+        "IrfSlopeInvShareSd": pct(abs(irf[0, 1, 0]) / V["slope_sd"], 0),
+        "IrfSlopeInvImpactAbs": num(abs(irf[0, 1, 0])),
+        "IrfSlopeInvTwelveAbs": num(abs(irf[-1, 1, 0])),
+        "IrfRetInvImpactAbs": num(abs(irf[0, 2, 0])),
+        "IrfRetInvTwelveAbs": num(abs(np.cumsum(irf[:, 2, 0])[-1])),
+        "IrfSlopeInvLo": num(slope_inv_lo0),
+        "IrfSlopeInvHi": num(slope_inv_hi0),
+        "IrfSlopeInvTwelveLo": num(slope_inv_lo12),
+        "IrfSlopeInvTwelveHi": num(slope_inv_hi12),
+        "IrfRetInvLo": num(ret_inv_lo0),
+        "IrfRetInvHi": num(ret_inv_hi0),
+        "IrfRetInvOneLo": num(ret_inv_lo1),
+        "IrfRetInvOneHi": num(ret_inv_hi1),
+        "IrfRetInvTwelveLo": num(ret_inv_lo12),
+        "IrfRetInvTwelveHi": num(ret_inv_hi12),
+        "IrfRetInvSigWeeks": str(len(ret_inv_excl)),
+        "GirfRetSlopeImpact": num(girf[0, 2, 1]),
+        "BootMethod": V["bootstrap"]["method"],
+        "BootBlock": str(V["bootstrap"]["block_length"]),
+        "CrashDays": pct(cs["share_days"], 0),
+        "CrashShareSum": pct(cs["share_excess_sum"], 0),
+        "CrashShareLog": pct(cs["share_excess_log"], 0),
+        "OutsideSharpeMain": num(cs["sharpe_outside_main"]),
+        "OutsideSharpeBench": num(cs["sharpe_outside_bench"]),
         "DmEwmaP": pval(vol["eval"]["oos"].at["EWMA", "dm_pvalue"]),
         "DmRollP": pval(vol["eval"]["oos"].at["Rolling 63d", "dm_pvalue"]),
         "DmNormalP": pval(vol["eval"]["oos"].at["GARCH-N", "dm_pvalue"]),

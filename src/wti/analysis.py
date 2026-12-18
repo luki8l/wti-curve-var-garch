@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+import statsmodels.api as sm
 import yaml
+from statsmodels.stats.diagnostic import acorr_ljungbox
 
 from wti import evaluation, garch, metrics, stylized, varmodel
 from wti.backtest import Costs, daily_frame, simulate
@@ -42,12 +44,16 @@ class Inputs:
     roll_diag: pd.DataFrame
     ovx: pd.Series | None
     manifest: dict = field(default_factory=dict)
+    n_incomplete: int = 0  # trading days dropped because one of contracts 1-4 is missing
 
 
 def build_inputs(cfg: dict, slope_far: int | None = None, seasonal_years: int | None = None) -> Inputs:
     manifest = verify_manifest()
     end = pd.Timestamp(cfg["sample"]["end"])
-    curve, rolls, spikes = clean_curve(load_curve())
+    raw = load_curve()
+    curve, rolls, spikes = clean_curve(raw)
+    span = raw.loc[curve.index[0] : end]
+    n_incomplete = int(span.isna().any(axis=1).sum())
     curve = curve.loc[:end]
     rolls = rolls[rolls <= end]
     rolled = rolled_returns(curve, rolls, cfg["futures"]["hold"])
@@ -69,6 +75,7 @@ def build_inputs(cfg: dict, slope_far: int | None = None, seasonal_years: int | 
         roll_diag=roll_diagnostics(curve, rolls),
         ovx=ovx,
         manifest=manifest,
+        n_incomplete=n_incomplete,
     )
 
 
@@ -82,6 +89,15 @@ def volatility(inp: Inputs, cfg: dict) -> dict:
     is_end = cfg["sample"]["in_sample_end"]
     specs = garch.compare_specs(y.loc[:is_end])
     gcfg = cfg["garch"]
+    # residual diagnostics of the selected model on the design sample
+    chosen = garch.fit(y.loc[:is_end], gcfg["spec"])
+    z = chosen.std_resid.dropna()
+    beta = float(chosen.params["beta[1]"])
+    diagnostics = {
+        "lb10_p_z": float(acorr_ljungbox(z, lags=[10]).lb_pvalue.iloc[0]),
+        "lb10_p_z2": float(acorr_ljungbox(z**2, lags=[10]).lb_pvalue.iloc[0]),
+        "half_life_days": float(np.log(0.5) / np.log(beta)),
+    }
     main = garch.walk_forward(y, gcfg["spec"], gcfg["start"], gcfg["refit_every"], horizon=1)
     normal = garch.walk_forward(y, "GARCH-N", gcfg["start"], gcfg["refit_every"], horizon=1)
     ewma = garch.ewma_variance(y)
@@ -115,6 +131,7 @@ def volatility(inp: Inputs, cfg: dict) -> dict:
         ovx_corr = float(both.corr().iloc[0, 1])
     return {
         "specs": specs,
+        "diagnostics": diagnostics,
         "forecast": main,
         "sigma_ann": (sigma_daily * np.sqrt(252)).rename("sigma_ann"),
         "eval": evals,
@@ -161,7 +178,8 @@ def var_analysis(inp: Inputs, cfg: dict, horizon: int = 12, draws: int = 999) ->
         "cholesky": varmodel.irf(B, sigma, p, horizon, "cholesky"),
         "generalized": varmodel.irf(B, sigma, p, horizon, "generalized"),
     }
-    boot = {k: varmodel.wild_bootstrap_irf(panel_is, p, horizon, k, draws=draws, seed=7) for k in point}
+    method, block = vcfg.get("bootstrap", "wild"), vcfg.get("block_length", 13)
+    boot = {k: varmodel.bootstrap_irf(panel_is, p, horizon, k, method, draws=draws, block=block, seed=7) for k in point}
     forecast = varmodel.walk_forward(inp.panel, p, vcfg["start"], vcfg["window"])
     order_fits = {}
     for lags in (1, 2, 4, 8):
@@ -173,7 +191,20 @@ def var_analysis(inp: Inputs, cfg: dict, horizon: int = 12, draws: int = 999) ->
         x = nxt[mask].dropna()
         t, mean = evaluation._hac_mean_test(x, 4)
         regimes[label] = {"weeks": len(x), "mean_next_week": mean, "t": t, "ann": mean * 52}
+    # difference between the regimes: next-week return on a backwardation dummy, Newey-West (4 lags)
+    both = pd.concat([nxt.rename("y"), (panel_is["slope"] > 0).astype(float).rename("back")], axis=1).dropna()
+    diff = sm.OLS(both["y"], sm.add_constant(both["back"])).fit(cov_type="HAC", cov_kwds={"maxlags": 4})
+    regimes["difference"] = {
+        "weeks": len(both),
+        "mean_next_week": float(diff.params["back"]),
+        "t": float(diff.tvalues["back"]),
+        "ann": float(diff.params["back"]) * 52,
+        "p": float(diff.pvalues["back"]),
+    }
     return {
+        "unit_root": varmodel.unit_root_tests(panel_is),
+        "slope_sd": float(panel_is["slope"].std()),
+        "bootstrap": {"method": method, "block_length": block, "draws": draws},
         "order_fits": pd.DataFrame(order_fits).T,
         "passthrough": varmodel.lag_sum_test(panel_is, p, "r", "slope", 1 / 52),
         "regimes": pd.DataFrame(regimes).T,
@@ -267,6 +298,29 @@ STRESS_WINDOWS = {
     "COVID, negative front month": ("2020-01-01", "2020-04-30"),
     "Russia-Ukraine spike": ("2022-02-24", "2022-06-30"),
 }
+
+
+CRASH_WINDOWS = ("OPEC price war", "COVID, negative front month")
+
+
+def crash_share(bts: dict[str, pd.DataFrame], cfg: dict) -> dict:
+    """How much of the out-of-sample result came in the contango crash windows."""
+    main = period(bts[MAIN], cfg["periods"]["oos"])["excess"]
+    bench = period(bts["benchmark"], cfg["periods"]["oos"])["excess"]
+    inside = pd.Series(False, index=main.index)
+    for label in CRASH_WINDOWS:
+        a, b = STRESS_WINDOWS[label]
+        inside |= (main.index >= pd.Timestamp(a)) & (main.index <= pd.Timestamp(b))
+    log_main, log_bench = np.log1p(main), np.log1p(bench)
+    return {
+        "share_days": float(inside.mean()),
+        "share_excess_sum": float(main[inside].sum() / main.sum()),
+        "share_excess_log": float(log_main[inside].sum() / log_main.sum()),
+        "outperf_inside_log": float(log_main[inside].sum() - log_bench[inside].sum()),
+        "outperf_outside_log": float(log_main[~inside].sum() - log_bench[~inside].sum()),
+        "sharpe_outside_main": metrics.sharpe(main[~inside]),
+        "sharpe_outside_bench": metrics.sharpe(bench[~inside]),
+    }
 
 
 def stress(bts: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -410,6 +464,7 @@ def main() -> None:
         "summary": summary,
         "risk": risk,
         "stress": stress(bts),
+        "crash_share": crash_share(bts, cfg),
         "subperiods": subperiods(bts),
         "robustness": robust,
         "multiple_testing": multiple_testing(bts, summary, robust, cfg),
