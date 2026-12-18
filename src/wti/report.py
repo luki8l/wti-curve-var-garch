@@ -1126,7 +1126,9 @@ def numbers(R: dict) -> None:
         num(best["sharpe_oos"]),
         best["variant"].lower(),
     )
-    n["RobRankCorr"] = num(design["sharpe_val"].corr(design["sharpe_oos"], method="spearman"))
+    # rounded first: target 20% and cap 3x are the same strategy (the cap never binds), a tie that float noise breaks
+    ranks = design[["sharpe_val", "sharpe_oos"]].round(6)
+    n["RobRankCorr"] = num(ranks["sharpe_val"].corr(ranks["sharpe_oos"], method="spearman"))
     # annualisation with 252 days against the observed number of returns a year (gap days are dropped)
     for p, tag in (("validation", "Val"), ("oos", "Oos")):
         x = period(R["backtests"][MAIN], cfg["periods"][p])
